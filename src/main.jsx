@@ -16,6 +16,7 @@ const supabase = createClient(
 
 const ADMIN_PIN = import.meta.env.VITE_ADMIN_PIN || "";
 const PROTECTED_VIEWS = new Set(["stammdaten", "leitung", "personalplanung"]);
+const MANUAL_LEAVE_STATUSES = new Set(["urlaub", "za", "krank"]);
 
 function isProtectedView(view) {
   return PROTECTED_VIEWS.has(view);
@@ -1128,6 +1129,7 @@ function App() {
   const floorPlanRef = useRef(null);
   const floorPlanDrag = useRef(null);
   const personnelVoiceRecognition = useRef(null);
+  const manualLeaveWrites = useRef(new Set());
 
   useEffect(() => () => {
     if (personnelVoiceRecognition.current) {
@@ -3043,7 +3045,8 @@ const tourColumns = Object.entries(
         updatedPlans[key] = next;
       });
 
-      if (!employeeBorrowedFrom) {
+      if (!employeeBorrowedFrom && !(MANUAL_LEAVE_STATUSES.has(sectionName)
+        && counterpartEmployees.some((employee) => employee.name === employeeName))) {
         shiftsToUpdate.forEach((shiftKey) => {
           const counterpartKey = getPersonalKey(personalDate, shiftKey, counterpartDepartment);
           const counterpartPlan = prev[counterpartKey] || {};
@@ -3059,6 +3062,50 @@ const tourColumns = Object.entries(
       return updatedPlans;
     });
     return true;
+  };
+
+  const movePersonnelEmployeeManually = async (
+    employeeName, sectionName, targetShift = personalShift, department = personalDepartment, sourceDepartment = department
+  ) => {
+    if (!MANUAL_LEAVE_STATUSES.has(sectionName)) {
+      return setEmployeeToSection(employeeName, sectionName, targetShift, department, sourceDepartment);
+    }
+
+    if (leaveAccess.state !== "allowed") {
+      window.alert(leaveAccess.state === "loading"
+        ? "Die Freigabe für die Urlaubsliste wird geprüft. Bitte erneut versuchen."
+        : "Für Urlaub, ZA oder Krankenstand bitte mit einem für die Urlaubsliste freigegebenen Konto anmelden.");
+      return false;
+    }
+    const employee = employeesForDepartment(sourceDepartment, targetShift).find((entry) => entry.name === employeeName);
+    if (!employee) {
+      window.alert("Die Stammabteilung konnte nicht ermittelt werden. Bitte die Einteilung neu laden.");
+      return false;
+    }
+
+    const homeDepartment = employee.borrowedFrom || sourceDepartment;
+    const writeKey = JSON.stringify([personalDate, homeDepartment, employeeName]);
+    if (manualLeaveWrites.current.has(writeKey)) return false;
+    manualLeaveWrites.current.add(writeKey);
+    try {
+      const { error } = await supabase.from("personnel_leave_days").upsert({
+        day: personalDate,
+        department: homeDepartment,
+        employee_name: employeeName,
+        status: sectionName,
+      }, { onConflict: "day,department,employee_name" });
+      if (error) throw error;
+
+      // The TV also reads the planning state, without access to the leave calendar.
+      const moved = setEmployeeToSection(employeeName, sectionName, targetShift, homeDepartment);
+      setLeaveRevision((revision) => revision + 1);
+      return moved;
+    } catch {
+      window.alert("Der Eintrag konnte nicht in der Urlaubsliste gespeichert werden. Die Einteilung wurde nicht geändert.");
+      return false;
+    } finally {
+      manualLeaveWrites.current.delete(writeKey);
+    }
   };
 
   const getPersonnelVoiceTargets = () => {
@@ -3508,17 +3555,17 @@ const tourColumns = Object.entries(
     setSelectedPersonnelEmployee((current) => current === employeeName ? null : employeeName);
   };
 
-  const assignSelectedPersonnelEmployee = (sectionName) => {
+  const assignSelectedPersonnelEmployee = async (sectionName) => {
     if (!selectedPersonnelEmployee) return;
-    if (setEmployeeToSection(selectedPersonnelEmployee, sectionName)) {
-      setSelectedPersonnelEmployee(null);
+    if (await movePersonnelEmployeeManually(selectedPersonnelEmployee, sectionName)) {
+      setSelectedPersonnelEmployee((current) => current === selectedPersonnelEmployee ? null : current);
     }
   };
 
-  const moveOverviewEmployee = (draggedEmployee, targetDepartment, sectionName) => {
+  const moveOverviewEmployee = async (draggedEmployee, targetDepartment, sectionName) => {
     if (!draggedEmployee?.name || !draggedEmployee?.department) return false;
     const destinationDepartment = targetDepartment || draggedEmployee.department;
-    const moved = setEmployeeToSection(
+    const moved = await movePersonnelEmployeeManually(
       draggedEmployee.name, sectionName, personalShift, destinationDepartment, draggedEmployee.department
     );
     if (moved) {
@@ -5871,7 +5918,7 @@ const tourColumns = Object.entries(
                 onClick={() => assignSelectedPersonnelEmployee(zone.key)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => {
-                  if (dragEmployee) setEmployeeToSection(dragEmployee, zone.key);
+                  if (dragEmployee) movePersonnelEmployeeManually(dragEmployee, zone.key);
                   setDragEmployee(null);
                 }}
                 className={`rounded-xl border p-2 ${zone.key === "start12" ? "border-emerald-300 bg-emerald-50" : "bg-white"} ${selectedPersonnelEmployee ? "cursor-pointer hover:border-blue-400" : ""}`}
@@ -7335,7 +7382,7 @@ const tourColumns = Object.entries(
                       <div
                         key={zone.key}
                         onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => dragEmployee && setEmployeeToSection(dragEmployee, zone.key)}
+                        onDrop={() => dragEmployee && movePersonnelEmployeeManually(dragEmployee, zone.key)}
                         className="mb-3 rounded-xl border bg-white p-2"
                       >
                         <div className="mb-2 flex items-center justify-between">
