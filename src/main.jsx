@@ -8,6 +8,7 @@ import * as XLSX from "xlsx";
 import PersonnelLeave, { useLeaveAccess, useLeaveRows } from "./PersonnelLeave.jsx";
 import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } from "./personnel-leave.js";
 import personnelFloorPlanUrl from "./assets/plan-waescherei-putzerei.jpg";
+import tvFloorPlanUrl from "./assets/tv-grundriss.jpg";
 
 const supabase = createClient(
   "https://dkdusyigghttjxdpbofy.supabase.co",
@@ -1126,6 +1127,7 @@ function App() {
   const personnelSaveTimer = useRef(null);
   const lastPersonnelStateJson = useRef("");
   const personnelDisplayClockOffset = useRef(0);
+  const [tvFloorPlanRetry, setTvFloorPlanRetry] = useState("");
   const floorPlanRef = useRef(null);
   const floorPlanDrag = useRef(null);
   const personnelVoiceRecognition = useRef(null);
@@ -5355,9 +5357,12 @@ const tourColumns = Object.entries(
 
         <div ref={floorPlanRef} className="relative w-full overflow-hidden bg-white" style={{ paddingTop: "49.03%" }}>
           <img
-            src={personnelFloorPlanUrl}
+            src={personnelDisplayMode ? tvFloorPlanRetry || tvFloorPlanUrl : personnelFloorPlanUrl}
             alt="Gebäudeplan Wäscherei und Putzerei"
             className="absolute inset-0 h-full w-full object-fill"
+            onError={personnelDisplayMode && !tvFloorPlanRetry
+              ? () => setTvFloorPlanRetry(`${tvFloorPlanUrl}?retry=${Date.now()}`)
+              : undefined}
           />
 
           {visibleNotes.map((note) => (
