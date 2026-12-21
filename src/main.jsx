@@ -11,6 +11,10 @@ import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } fro
 import personnelFloorPlanUrl from "./assets/plan-waescherei-putzerei.jpg";
 import tvFloorPlanUrl from "./assets/tv-grundriss.jpg";
 
+// Capture the auth link type before the SDK processes the URL fragment.
+const authLinkType = new URLSearchParams(window.location.hash.slice(1)).get("type")
+  || new URLSearchParams(window.location.search).get("type");
+const isPasswordSetupLink = authLinkType === "invite" || authLinkType === "recovery";
 const supabase = createClient(
   "https://dkdusyigghttjxdpbofy.supabase.co",
   "sb_publishable_Mr55Ge_ud02QSvXwWj0hTg_EQa19pPs"
@@ -895,12 +899,12 @@ function parsePersonnelVoiceDate(value, referenceDateKey) {
   return personnelVoiceDateKey(year, month, day);
 }
 
-function App() {
+function App({ authenticatedPortal = false }) {
   const params = new URLSearchParams(window.location.search);
   const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
   const personnelDisplayPathMatch = pathname.match(/^\/personaldisplay(?:\/(07-12|12-15|15-schluss))?$/);
   const personnelDisplayPath = Boolean(personnelDisplayPathMatch);
-  const externalAccessPortal = params.get("portal") === "personalplanung";
+  const externalAccessPortal = authenticatedPortal;
   const initialView = personnelDisplayPath
     ? "personaldisplay"
     : externalAccessPortal
@@ -6055,7 +6059,7 @@ const tourColumns = Object.entries(
           </div>
           <div className="flex items-center justify-end gap-3">
             {!fixedView && externalAccessPortal && (
-              <Button onClick={() => supabase.auth.signOut()}>
+              <Button onClick={() => supabase.auth.signOut({scope:"local"})}>
                 Abmelden
               </Button>
             )}
@@ -8002,9 +8006,9 @@ function ExternalAccessPortal() {
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [recoveryMode, setRecoveryMode] = useState(() =>
-    window.location.hash.includes("type=recovery") || new URLSearchParams(window.location.search).get("type") === "recovery"
-  );
+  const [recoveryMode, setRecoveryMode] = useState(isPasswordSetupLink);
+  const [permission, setPermission] = useState({userId:null,state:"loading"});
+  const requestedCare = new URLSearchParams(window.location.search).get("view") === "pflegehilfe";
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
@@ -8031,19 +8035,30 @@ function ExternalAccessPortal() {
     };
   }, []);
 
+  const userId = session?.user?.id || null;
+  useEffect(() => {
+    let active = true;
+    if (!userId) { setPermission({userId:null,state:"loading"}); return () => {active=false;}; }
+    setPermission({userId,state:"loading"});
+    supabase.from("warenverfolgung_viewers").select("user_id").eq("user_id",userId).maybeSingle()
+      .then(({data,error}) => {if(active)setPermission({userId,state:error?"error":data?"allowed":"denied"});})
+      .catch(()=>{if(active)setPermission({userId,state:"error"});});
+    return () => {active=false;};
+  }, [userId]);
+  const allowed = !!userId && permission.userId === userId && permission.state === "allowed";
+  useEffect(()=>{ if(allowed&&!recoveryMode&&requestedCare)window.location.replace("/pflegehilfe"); },[allowed,recoveryMode,requestedCare]);
+
   const signIn = async (event) => {
     event.preventDefault();
     if (!email.trim() || !password) return;
     setLoginBusy(true);
     setLoginError("");
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      setLoginError("E-Mail-Adresse oder Passwort ist falsch.");
-      setLoginBusy(false);
-    }
+    try {
+      const { error } = await supabase.auth.signInWithPassword({email:email.trim(),password});
+      if (error) setLoginError("E-Mail-Adresse oder Passwort ist falsch.");
+      else setPassword("");
+    } catch {setLoginError("Anmeldung fehlgeschlagen. Bitte erneut versuchen.");}
+    finally {setLoginBusy(false);}
   };
 
   const requestPasswordReset = async () => {
@@ -8054,7 +8069,7 @@ function ExternalAccessPortal() {
     setResetBusy(true);
     setLoginError("");
     setLoginMessage("");
-    const redirectTo = `${window.location.origin}/?portal=personalplanung`;
+    const redirectTo = `${window.location.origin}/`;
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo });
     if (error) {
       setLoginError("Der Link konnte nicht versendet werden. Bitte die E-Mail-Adresse prüfen.");
@@ -8067,6 +8082,7 @@ function ExternalAccessPortal() {
   const changePassword = async (event) => {
     event.preventDefault();
     setLoginError("");
+    if (!allowed) {setLoginError("Diese Einladung oder Passwortfreigabe ist nicht gültig.");return;}
     if (newPassword.length < 8) {
       setLoginError("Das neue Passwort muss mindestens 8 Zeichen lang sein.");
       return;
@@ -8082,12 +8098,11 @@ function ExternalAccessPortal() {
       setLoginBusy(false);
       return;
     }
-    await supabase.auth.signOut();
-    window.history.replaceState({}, "", "/?portal=personalplanung");
+    window.history.replaceState({}, "", "/");
     setRecoveryMode(false);
     setNewPassword("");
     setConfirmPassword("");
-    setLoginMessage("Das Passwort wurde geändert. Du kannst dich jetzt anmelden.");
+    setLoginMessage("Das Passwort wurde gespeichert.");
     setLoginBusy(false);
   };
 
@@ -8095,6 +8110,15 @@ function ExternalAccessPortal() {
     return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-lg font-black text-slate-600">Anmeldung wird geprüft</div>;
   }
 
+  if (userId && (permission.userId !== userId || permission.state === "loading")) {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4 text-slate-600">Berechtigung wird geprüft …</div>;
+  }
+  if (userId && !allowed) {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4"><div className="w-full max-w-md rounded-xl border bg-white p-6 text-center shadow"><h1 className="text-xl font-black">Zugang zum Produktionsmonitor</h1><p className="my-4 text-sm text-slate-600">{permission.state==="error"?"Berechtigung konnte nicht geprüft werden. Bitte neu anmelden.":"Dieses Konto ist noch nicht für den Produktionsmonitor freigeschaltet."}</p><Button onClick={()=>supabase.auth.signOut({scope:"local"})}>Abmelden</Button></div></div>;
+  }
+  if (recoveryMode && !userId) {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4"><div className="w-full max-w-md rounded-xl border bg-white p-6 text-center shadow"><h1 className="text-xl font-black">Link nicht mehr gültig</h1><p className="my-4 text-sm text-slate-600">Bitte einen neuen Einladungs- oder Passwortlink anfordern.</p><Button onClick={()=>{window.history.replaceState({},"","/");setRecoveryMode(false)}}>Zur Anmeldung</Button></div></div>;
+  }
   if (recoveryMode) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-900">
@@ -8133,7 +8157,7 @@ function ExternalAccessPortal() {
     );
   }
 
-  if (session) return <App />;
+  if (allowed) return requestedCare?<div className="p-6">Pflegehilfe wird geöffnet …</div>:<App authenticatedPortal />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-900">
@@ -8181,5 +8205,15 @@ function ExternalAccessPortal() {
   );
 }
 
-const externalAccessPortal = new URLSearchParams(window.location.search).get("portal") === "personalplanung";
-ReactDOM.createRoot(document.getElementById("root")).render(externalAccessPortal ? <ExternalAccessPortal /> : <App />);
+// Preserve only established, dedicated production-display links. Normal interactive routes
+// use the same authenticated session, including the former ?portal=personalplanung links.
+const startupParams = new URLSearchParams(window.location.search);
+const startupPath = window.location.pathname.replace(/\/+$/, "") || "/";
+const startupView = startupParams.get("view") || "annahme";
+const isKiosk = !startupParams.has("portal") && !isPasswordSetupLink && (
+  /^\/personaldisplay(?:\/(07-12|12-15|15-schluss))?$/.test(startupPath)
+  || startupView === "personaldisplay" || startupParams.get("display") === "waescherei-gang"
+  || startupView === "expedit"
+  || (startupParams.get("fixed") === "1" && ["annahme","uebernahme","waschplan","monitor","station","touren"].includes(startupView))
+);
+ReactDOM.createRoot(document.getElementById("root")).render(isKiosk ? <App /> : <ExternalAccessPortal />);

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+import { MONITOR_URL, MONITOR_PUBLISHABLE_KEY } from '../src/monitor-auth-config.js';
 import { professionalSchema, professionalInstructions, validProfessional, validContext, enrichProfessional } from '../lib/care-professional.js';
 
 export const config = { maxDuration: 120 };
@@ -62,6 +64,16 @@ function allowedRate(ip) {
   return bucket.count <= 20;
 }
 export default async function handler(req, res) {
+  const token=String(req.headers.authorization||"").match(/^Bearer (.+)$/i)?.[1];
+  if(!token)return send(res,401,{error:"Bitte zuerst im Produktionsmonitor anmelden."});
+  try {
+    const client=createClient(MONITOR_URL,MONITOR_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{headers:{Authorization:"Bearer "+token}}});
+    const {data,error}=await client.auth.getUser(token);
+    if(error||!data?.user?.id)return send(res,401,{error:"Anmeldung nicht mehr gültig."});
+    const {data:viewer,error:permissionError}=await client.from("warenverfolgung_viewers").select("user_id").eq("user_id",data.user.id).maybeSingle();
+    if(permissionError)return send(res,503,{error:"Berechtigung konnte nicht geprüft werden."});
+    if(!viewer)return send(res,403,{error:"Kein Zugriff auf den Produktionsmonitor."});
+  } catch {return send(res,503,{error:"Anmeldung konnte nicht geprüft werden."});}
   const ready = Boolean(process.env.OPENAI_API_KEY);
   if (req.method === 'GET') return send(res, 200, { ready, message: ready
     ? 'KI-Auswertung bereit.' : 'Die KI-Auswertung wird noch eingerichtet. Bitte die Produktionsleitung informieren.' });

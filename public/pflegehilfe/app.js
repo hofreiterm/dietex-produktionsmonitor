@@ -27,7 +27,7 @@ function render() {
 async function checkStatus() {
   ready = false; $('serviceStatus').textContent = 'KI-Verbindung wird geprüft …'; render();
   try {
-    const response = await fetch('/api/pflegehilfe',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response = await window.dietexCareFetch('/api/pflegehilfe',{cache:'no-store',signal:AbortSignal.timeout(10000)});
     const data = await response.json(); ready = response.ok && data.ready === true;
     $('serviceStatus').textContent = ready ? 'KI-Auswertung bereit. Fotos auswählen und analysieren.' : data.message || 'Die KI-Auswertung wird noch eingerichtet.';
   } catch { $('serviceStatus').textContent = 'KI-Verbindung nicht erreichbar. Bitte erneut versuchen.'; }
@@ -85,7 +85,7 @@ $('analyze').onclick=async()=>{
   saveStain();busy=true;render();$('error').textContent='';$('analyze').textContent='Fotos werden ausgewertet …';$('cancel').hidden=false;controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort('timeout'),105000);
   try{
-    const response=await fetch('/api/pflegehilfe',{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({images:photos.map(p=>p.data),note:[$('stain').value.trim()?'Fleckangabe: '+$('stain').value.trim():'',$('notes').value.trim()].filter(Boolean).join('\n'),context:{stain:stainCategory($('stain').value)}})});
+    const response=await window.dietexCareFetch('/api/pflegehilfe',{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({images:photos.map(p=>p.data),note:[$('stain').value.trim()?'Fleckangabe: '+$('stain').value.trim():'',$('notes').value.trim()].filter(Boolean).join('\n'),context:{stain:stainCategory($('stain').value)}})});
     let data;try{data=await response.json();}catch{throw new Error('Serverantwort nicht lesbar. Bitte weniger Fotos versuchen.');}
     if(!response.ok)throw new Error(data.error||'Die Analyse konnte nicht abgeschlossen werden.');
     if(!data.analysis||!Array.isArray(data.analysis.steps)||!Array.isArray(data.analysis.warnings))throw new Error('Unvollständige Antwort. Bitte erneut versuchen.');
