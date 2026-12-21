@@ -13,23 +13,25 @@ const shift=(day,n)=>{const d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDa
 const duration=h=>h==null?"–":Number(h)<24?Number(h).toLocaleString("de-AT",{maximumFractionDigits:1})+" h":(Number(h)/24).toLocaleString("de-AT",{maximumFractionDigits:1})+" Tage";
 const between=(a,b)=>a&&b?duration((Date.parse(b+"Z")-Date.parse(a+"Z"))/3600000):"–";
 const configuration={
-  gruen:{title:"Grün",label:"Rückkehr / Ausgabe belegt",hint:"Alle aktiven Teile fertig gemeldet oder ausgegeben; Pottendorf: vollständig ausgegeben",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
-  orange:{title:"Orange",label:"Ab 4 Tagen",hint:"Rückkehr nicht belegt",style:"bg-orange-100 text-orange-900 border-orange-300",dot:"bg-orange-500"},
-  rot:{title:"Rot",label:"Ab 7 Tagen",hint:"Rückkehr nicht belegt",style:"bg-red-100 text-red-900 border-red-300",dot:"bg-red-600"},
-  offen:{title:"Offen",label:"Unter 4 Tagen",hint:"Rückkehr noch nicht belegt",style:"bg-slate-100 text-slate-800 border-slate-300",dot:"bg-slate-400"},
+  abholbereit:{title:"Grün",label:"Abholbereit",hint:"Alle aktiven Teile fertig gemeldet, noch keine Ausgabe",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
+  teilweise_abgeholt:{title:"Grün",label:"Teilweise abgeholt",hint:"Alle aktiven Teile fertig oder ausgegeben; ein Teil bereits abgeholt",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
+  ausgegeben:{title:"Grün",label:"Ausgegeben",hint:"Alle aktiven Teile an Kunden ausgegeben",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
+  orange:{title:"Orange",label:"Überfällig",hint:"Rückkehr nicht vollständig belegt · ab 4 Tagen",style:"bg-orange-100 text-orange-900 border-orange-300",dot:"bg-orange-500"},
+  rot:{title:"Rot",label:"Stark überfällig",hint:"Rückkehr nicht vollständig belegt · ab 7 Tagen",style:"bg-red-100 text-red-900 border-red-300",dot:"bg-red-600"},
+  offen:{title:"Blau",label:"In Bearbeitung",hint:"Rückkehr noch nicht vollständig belegt · unter 4 Tagen",style:"bg-blue-100 text-blue-900 border-blue-300",dot:"bg-blue-500"},
   ausgabe_offen:{title:"Ausgabe offen",label:"Ausgabe offen",hint:"Nur Annahme und Kundenausgabe; kein Rücklieferungsalarm",style:"bg-slate-100 text-slate-800 border-slate-300",dot:"bg-slate-400"},
   eigenproduktion:{title:"Eigenproduktion",label:"Eigenproduktion",hint:"Kein Rücklieferungsscan erforderlich",style:"bg-blue-100 text-blue-900 border-blue-300",dot:"bg-blue-500"},
   storniert:{title:"Storniert",label:"Storniert",hint:"Alle Teile storniert",style:"bg-slate-100 text-slate-600 border-slate-300",dot:"bg-slate-400"}
 };
 const onlyIssue=filiale=>filiale==="823";
-function Ampel({status,filiale}) {
+function Ampel({status}) {
   const c=configuration[status]||configuration.offen;
-  const label=onlyIssue(filiale)&&status==="gruen"?"Ausgegeben":c.label;
+  const label=c.label;
   return <span className={"inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-bold "+c.style}><span className={"h-2.5 w-2.5 shrink-0 rounded-full "+c.dot}/>{label}</span>;
 }
 const centralLabel=s=>s==="Wiener Neustadt"?"Wiener Neustadt · Automax": ["Bekleidung","Verpackungsware","Hemden"].includes(s)?"Lafnitz · "+s:(s||"Zentralscan");
 const rowKey=r=>[r.filiale,r.auftrag,r.auftragstag].join("|");
-const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden,teile_zentralgescannt";
+const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden,teile_zentralgescannt,status_detail";
 
 function Step({label,value,description,done=false}) {
   return <div className={"relative min-w-0 flex-1 rounded-xl border p-3 "+(done?"border-emerald-200 bg-emerald-50":"border-slate-200 bg-slate-50")}>
@@ -69,7 +71,7 @@ function OrderDetail({client,order,onClose,refresh}) {
   return <section className={panel+" border-blue-300 ring-1 ring-blue-100"} aria-label="Auftragsdetails">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><div className="flex items-center gap-2 text-xs font-bold text-blue-700"><MapPin size={14}/>{order.filialname} · {order.filiale}</div><h2 className="mt-1 text-2xl font-black">Auftrag {order.auftrag}</h2><p className="mt-1 text-sm text-slate-600">Annahme {ts(order.angenommen_am)} · {fmt(order.teile_aktiv)} aktive Teile{order.teile_storniert?" · "+fmt(order.teile_storniert)+" storniert":""}</p></div>
-      <div className="flex items-center gap-2"><Ampel status={order.ampel} filiale={order.filiale}/><button type="button" aria-label="Auftragsdetails schließen" onClick={onClose} className={button}><X size={18}/></button></div>
+      <div className="flex items-center gap-2"><Ampel status={order.status_detail}/><button type="button" aria-label="Auftragsdetails schließen" onClick={onClose} className={button}><X size={18}/></button></div>
     </div>
     {order.altdaten&&<p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Altdaten: Nicht ausgegebene Einträge sind kein Nachweis für tatsächlich noch vorhandene Ware.</p>}
     {error?<p role="alert" className="mt-3 text-sm text-red-700">Auftragsdetails konnten nicht aktualisiert werden.</p>:!rows?<p className="mt-4 text-sm text-slate-500">Auftragsverlauf wird geladen …</p>:<>
@@ -115,11 +117,11 @@ export default function Auftragsverfolgung({client}) {
     const load=async()=>{
       if(!active||busy)return;busy=true;
       try{
-        let q=client.from("warenverfolgung_auftraege").select(fields,{count:"exact"});
+        let q=client.from("warenverfolgung_auftraege_status").select(fields,{count:"exact"});
         if(from)q=q.gte("auftragstag",from);
         if(to)q=q.lte("auftragstag",to);
         if(branch)q=q.eq("filiale",branch);
-        if(status)q=q.eq("ampel",status);
+        if(status)q=q.eq("status_detail",status);
         if(query)q=q.ilike(kind==="auftrag"?"auftrag":"suchtext","%"+query+"%");
         if(sort==="returnDuration")q=q.order("rueck_stunden",{ascending:false,nullsFirst:false});
         else if(sort==="duration")q=q.order("ausgabe_stunden",{ascending:false,nullsFirst:false});
@@ -143,12 +145,12 @@ export default function Auftragsverfolgung({client}) {
       <div><h1 className="text-2xl font-black">Auftragsverfolgung</h1><p className="mt-1 text-sm text-slate-600">Aufträge ab Annahme 18.12.2026 · Produktion, Rücklieferung und Kundenausgabe</p></div>
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-slate-500">{current?"Aktualisiert "+current.updated.toLocaleTimeString("de-AT"):""}</span><button type="button" className={button} onClick={()=>setRefresh(r=>r+1)}>Aktualisieren</button><button type="button" className={button} onClick={()=>client.auth.signOut({scope:"local"})}>Abmelden</button></div>
     </header>
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{(branch==="823"?["gruen","ausgabe_offen"]:["gruen","orange","rot","offen"]).map(s=>{const c=configuration[s];return <button key={s} type="button" onClick={()=>changed(setStatus)(status===s?"":s)} aria-pressed={status===s} className={c.style+" rounded-2xl border p-4 text-left transition hover:shadow-md "+(status===s?"ring-2 ring-blue-600 ring-offset-2":"")}><div className="flex items-center gap-2 text-lg font-black"><span className={"h-3 w-3 rounded-full "+c.dot}/>{c.title}</div><div className="mt-1 text-sm font-semibold">{branch==="823"&&s==="gruen"?"Vollständig ausgegeben":c.label}</div><div className="mt-1 text-xs">{branch==="823"&&s==="gruen"?"Alle aktiven Teile an Kunden ausgegeben":c.hint}</div></button>})}</div>
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Stichtag 18.12.2026:</strong> Ältere Annahmen bleiben außerhalb der Auftragsverfolgung; Zentralscans werden weiterhin erfasst. Grün = alle aktiven Teile fertig gemeldet oder ausgegeben. Zentrale gescannt und Rückkehr gescannt zählen jeweils eindeutig belegte aktive Teile, keine Mehrfachscans. Eine Kundenausgabe ohne Rückkehrscan zählt als Rückkehrnachweis für die Ampel, nicht als Rückkehrscan. Orange/Rot = fehlender Rückkehrnachweis ab 4/7 Tagen. Pottendorf: nur Annahme und Kundenausgabe, ohne Rücklieferungsalarm. Eigenproduktion und Stornos bleiben separat.</div>
+    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">{(branch==="823"?["ausgegeben","ausgabe_offen"]:["abholbereit","teilweise_abgeholt","ausgegeben","offen","orange","rot"]).map(s=>{const c=configuration[s];return <button key={s} type="button" onClick={()=>changed(setStatus)(status===s?"":s)} aria-pressed={status===s} className={c.style+" rounded-2xl border p-4 text-left transition hover:shadow-md "+(status===s?"ring-2 ring-blue-600 ring-offset-2":"")}><div className="flex items-center gap-2 text-lg font-black"><span className={"h-3 w-3 rounded-full "+c.dot}/>{c.title}</div><div className="mt-1 text-sm font-semibold">{c.label}</div><div className="mt-1 text-xs">{c.hint}</div></button>})}</div>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Stichtag 18.12.2026:</strong> Ältere Annahmen bleiben außerhalb der Auftragsverfolgung; Zentralscans werden weiterhin erfasst. Grün: Abholbereit = alle aktiven Teile fertig gemeldet, keine Ausgabe; Teilweise abgeholt = alle Teile fertig oder ausgegeben und mindestens ein Teil noch offen; Ausgegeben = alle aktiven Teile ausgegeben. Blau = Rückkehr noch nicht vollständig belegt, unter 4 Tagen. Zentrale gescannt und Rückkehr gescannt zählen jeweils eindeutig belegte aktive Teile, keine Mehrfachscans. Eine Kundenausgabe ohne Rückkehrscan zählt als Rückkehrnachweis für die Ampel, nicht als Rückkehrscan. Orange/Rot = fehlender Rückkehrnachweis ab 4/7 Tagen. Pottendorf: nur Annahme und Kundenausgabe, ohne Rücklieferungsalarm. Eigenproduktion und Stornos bleiben separat.</div>
     <div className={panel}>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="grid gap-1 text-xs font-bold text-slate-600">Filiale<select className={control} value={branch} onChange={e=>{changed(setBranch)(e.target.value);if(e.target.value==="823"&&!(["","gruen","ausgabe_offen","storniert"].includes(status)))setStatus("");if(e.target.value&&e.target.value!=="823"&&status==="ausgabe_offen")setStatus("");}}><option value="">Alle Filialen</option>{branches.map(b=><option key={b.filiale} value={b.filiale}>{b.name} ({b.filiale})</option>)}</select></label>
-        <label className="grid gap-1 text-xs font-bold text-slate-600">Ampel / Status<select className={control} value={status} onChange={e=>changed(setStatus)(e.target.value)}><option value="">Alle Status</option>{Object.entries(configuration).filter(([v])=>branch==="823"?["gruen","ausgabe_offen","storniert"].includes(v):!branch||v!=="ausgabe_offen").map(([v,c])=><option key={v} value={v}>{c.title} · {c.label}</option>)}</select></label>
+        <label className="grid gap-1 text-xs font-bold text-slate-600">Filiale<select className={control} value={branch} onChange={e=>{changed(setBranch)(e.target.value);if(e.target.value==="823"&&!(["","ausgegeben","ausgabe_offen","storniert"].includes(status)))setStatus("");if(e.target.value&&e.target.value!=="823"&&status==="ausgabe_offen")setStatus("");}}><option value="">Alle Filialen</option>{branches.map(b=><option key={b.filiale} value={b.filiale}>{b.name} ({b.filiale})</option>)}</select></label>
+        <label className="grid gap-1 text-xs font-bold text-slate-600">Ampel / Status<select className={control} value={status} onChange={e=>changed(setStatus)(e.target.value)}><option value="">Alle Status</option>{Object.entries(configuration).filter(([v])=>branch==="823"?["ausgegeben","ausgabe_offen","storniert"].includes(v):!branch||v!=="ausgabe_offen").map(([v,c])=><option key={v} value={v}>{c.title} · {c.label}</option>)}</select></label>
         <label className="grid gap-1 text-xs font-bold text-slate-600">Annahme von<input type="date" min={TRACKING_START} className={control} value={from} onChange={e=>changed(setFrom)(e.target.value)}/></label>
         <label className="grid gap-1 text-xs font-bold text-slate-600">Bis<input type="date" min={TRACKING_START} className={control} value={to} onChange={e=>changed(setTo)(e.target.value)}/></label>
         <button type="button" className={button} onClick={()=>{setFrom(TRACKING_START);setTo("");setPage(0);setSelected(null)}}>Alle seit Stichtag</button>
@@ -171,7 +173,7 @@ export default function Auftragsverfolgung({client}) {
       {!current&&!error?<p className="p-3 text-sm text-slate-500">Aufträge werden geladen …</p>:current&&!current.rows.length?<p className="p-3 text-sm text-slate-500">Keine Aufträge zu diesen Filtern.</p>:current&&<div className="overflow-x-auto"><table className="w-full text-left text-sm whitespace-nowrap">
         <thead className="bg-slate-100 text-slate-600"><tr>{["Ampel","Auftrag","Filiale","Annahme","Zentrale gescannt","Rückkehr gescannt","Teile ausgegeben","Dauer / Alter","Datenstand",""].map((x,i)=><th key={i} className="p-3">{x}</th>)}</tr></thead>
         <tbody>{current.rows.map(r=><tr key={rowKey(r)} className={"cursor-pointer border-b last:border-b-0 hover:bg-blue-50 "+(shown&&rowKey(shown)===rowKey(r)?"bg-blue-50":"")} onClick={()=>selectOrder(r)}>
-          <td className="p-3"><Ampel status={r.ampel} filiale={r.filiale}/>{r.altdaten&&<span className="ml-1 text-xs text-slate-500">Altdaten</span>}</td><td className="p-3"><button type="button" className="font-black text-blue-700 underline-offset-2 hover:underline" onClick={e=>{e.stopPropagation();selectOrder(r)}}>{r.auftrag}</button></td><td className="p-3 font-semibold">{r.filialname}</td><td className="p-3 tabular-nums">{ts(r.angenommen_am)}</td>
+          <td className="p-3"><Ampel status={r.status_detail}/>{r.altdaten&&<span className="ml-1 text-xs text-slate-500">Altdaten</span>}</td><td className="p-3"><button type="button" className="font-black text-blue-700 underline-offset-2 hover:underline" onClick={e=>{e.stopPropagation();selectOrder(r)}}>{r.auftrag}</button></td><td className="p-3 font-semibold">{r.filialname}</td><td className="p-3 tabular-nums">{ts(r.angenommen_am)}</td>
           <td className="p-3">{onlyIssue(r.filiale)?<span className="text-xs text-slate-500">Nicht vorgesehen</span>:<span className={"font-bold "+(r.teile_zentralgescannt>0?"text-blue-700":"text-slate-700")}>{fmt(r.teile_zentralgescannt)} / {fmt(r.teile_aktiv)}</span>}</td>
           <td className="p-3">{onlyIssue(r.filiale)?<span className="text-xs text-slate-500">Nicht vorgesehen</span>:<><span className="font-bold">{fmt(r.teile_rueckgemeldet)} / {fmt(r.teile_aktiv)}</span>{r.teile_rueckbelegt>r.teile_rueckgemeldet&&<div className="text-xs text-slate-500">+{fmt(r.teile_rueckbelegt-r.teile_rueckgemeldet)} durch Ausgabe belegt</div>}{!r.rueck_scan_angebunden&&<div className="text-xs text-slate-500">Keine Fertigmeldungen vorhanden</div>}</>}</td><td className="p-3"><span className="font-bold">{fmt(r.teile_ausgegeben)} / {fmt(r.teile_aktiv)}</span>{r.teile_storniert>0&&<span className="ml-2 text-xs text-slate-500">+{r.teile_storniert} storniert</span>}</td>
           <td className="p-3 tabular-nums font-semibold">{r.ampel==="gruen"?(r.rueck_stunden!=null?duration(r.rueck_stunden):r.ausgabe_stunden!=null?duration(r.ausgabe_stunden):onlyIssue(r.filiale)?"Ohne Ausgabezeit":"Ohne Rückkehrzeit"):r.ampel==="storniert"?"–":duration(r.alter_stunden)}<div className="text-xs font-normal text-slate-500">{r.ampel==="gruen"?(r.rueck_stunden!=null?"bis Fertigmeldung":r.ausgabe_stunden!=null?(onlyIssue(r.filiale)?"bis Ausgabe":"bis Ausgabe (Rückkehrzeit unbekannt)"):""):r.ampel==="storniert"?"":"seit Annahme"}</div></td>
