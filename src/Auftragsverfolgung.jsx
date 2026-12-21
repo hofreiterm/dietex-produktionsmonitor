@@ -24,6 +24,7 @@ function Ampel({status}) {
   const c=configuration[status]||configuration.offen;
   return <span className={"inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-bold "+c.style}><span className={"h-2.5 w-2.5 shrink-0 rounded-full "+c.dot}/>{c.label}</span>;
 }
+const centralLabel=s=>s==="Wiener Neustadt"?"Wiener Neustadt · Automax": ["Bekleidung","Verpackungsware","Hemden"].includes(s)?"Lafnitz · "+s:(s||"Zentralscan");
 const rowKey=r=>[r.filiale,r.auftrag,r.auftragstag].join("|");
 const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden";
 
@@ -70,7 +71,7 @@ function OrderDetail({client,order,onClose,refresh}) {
     {error?<p role="alert" className="mt-3 text-sm text-red-700">Auftragsdetails konnten nicht aktualisiert werden.</p>:!rows?<p className="mt-4 text-sm text-slate-500">Auftragsverlauf wird geladen …</p>:<>
       <div className="mt-4 grid gap-2 lg:grid-cols-4">
         <Step label="Annahme in Filiale" value={ts(order.angenommen_am)} description={order.filialname} done/>
-        <Step label="Produktion / Zentralscan" value={fmt(scans.length)+" / "+fmt(active.length)+" Teile belegt"} description={scans.length?"Lafnitz: "+[...new Set(scans.map(x=>x.zentral_station).filter(Boolean))].join(", "):"Kein verknüpfter Zentralscan"} done={active.length>0&&scans.length===active.length}/>
+        <Step label="Produktion / Zentralscan" value={fmt(scans.length)+" / "+fmt(active.length)+" Teile belegt"} description={scans.length?[...new Set(scans.map(x=>centralLabel(x.zentral_station)))].join(", "):"Kein verknüpfter Zentralscan"} done={active.length>0&&scans.length===active.length}/>
         <Step label={order.ruecklieferung_noetig?"Rücklieferung in Filiale":"Fertigmeldung in Filiale"} value={fmt(ready.length)+" / "+fmt(active.length)+" Teile fertig gemeldet"} description={order.rueck_stunden!=null?ts(order.letzte_rueckmeldung)+" · nach "+duration(order.rueck_stunden):active.length>0&&confirmed.length===active.length?"Spätestens bei Ausgabe belegt; Rückkehrzeit teils unbekannt":ready.length?"Letzte Fertigmeldung: "+ts(order.letzte_rueckmeldung):order.rueck_scan_angebunden?"Keine Fertigmeldung gefunden":order.ruecklieferung_noetig?"Fertigmeldungen noch nicht angebunden":"Eigenproduktion; kein Rücklieferungsscan erforderlich"} done={active.length>0&&confirmed.length===active.length}/>
         <Step label="Kundenausgabe" value={fmt(issued.length)+" / "+fmt(active.length)+" Teile"} description={order.ausgabe_stunden!=null?"Annahme → letzte Ausgabe: "+duration(order.ausgabe_stunden):order.letzte_ausgabe?"Letzte belegte Ausgabe: "+ts(order.letzte_ausgabe):"Keine bestätigte Ausgabe"} done={active.length>0&&issued.length===active.length}/>
       </div>
@@ -80,7 +81,7 @@ function OrderDetail({client,order,onClose,refresh}) {
         <ol className="mt-3 space-y-3 border-l-2 border-slate-200 pl-3 text-sm">
           <li><div className="font-semibold">{order.filialname} · angenommen</div><div className="text-xs text-slate-600">{ts(r.angenommen_am)}</div></li>
           {!r.storniert&&<>
-            <li><div className="font-semibold">{r.zentral_am?"Lafnitz · "+(r.zentral_station||"Zentralscan"):"Produktion nicht belegt"}</div><div className="text-xs text-slate-600">{r.zentral_am?ts(r.zentral_am)+" · nach "+between(r.angenommen_am,r.zentral_am):"Eigenproduktion / Wiener Neustadt möglich; kein Standortnachweis."}</div></li>
+            <li><div className="font-semibold">{r.zentral_am?centralLabel(r.zentral_station):"Produktion nicht belegt"}</div><div className="text-xs text-slate-600">{r.zentral_am?ts(r.zentral_am)+" · nach "+between(r.angenommen_am,r.zentral_am):"Eigenproduktion / Wiener Neustadt möglich; kein Standortnachweis."}</div></li>
             <li><div className="font-semibold">{r.rueck_am?order.filialname+" · fertig gemeldet":order.ruecklieferung_noetig?"Rücklieferung":"Eigenproduktion"}</div><div className="text-xs text-slate-600">{r.rueck_am?ts(r.rueck_am)+" · "+(r.rueck_typ==="Beleg"?"Belegmeldung":"Teilmeldung")+" · nach "+between(r.angenommen_am,r.rueck_am):r.abgeholt?"Ausgabe belegt; genauer Rückkehrzeitpunkt unbekannt":order.rueck_scan_angebunden?"Keine Fertigmeldung gefunden":order.ruecklieferung_noetig?"Fertigmeldungen noch nicht angebunden":"Kein Rücklieferungsscan erforderlich"}</div></li>
             <li><div className="font-semibold">{r.abgeholt?"Kundenausgabe · "+order.filialname:"Kundenausgabe nicht belegt"}</div><div className="text-xs text-slate-600">{r.abgeholt?(r.abgeholt_am?ts(r.abgeholt_am)+" · insgesamt "+between(r.angenommen_am,r.abgeholt_am):"Laut Kasse ausgegeben, ohne Zeitangabe"):"Letzter belegter Schritt oben; aktueller Standort unbekannt."}</div></li>
           </>}
