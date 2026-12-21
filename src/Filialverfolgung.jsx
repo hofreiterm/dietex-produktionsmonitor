@@ -97,7 +97,7 @@ export default function Filialverfolgung({client,from,to,today,rangeOK,refresh,c
   if(!rangeOK)return null;
   return <div className="space-y-3">
     <div className={panel}>
-      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-xl font-black">Filialverfolgung</h2><p className="mt-1 text-sm text-slate-600">Kassendaten verknüpft mit Zentralscans · Annahme und Ausgabe im gewählten Zeitraum</p></div></div>
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-xl font-black">Filialverfolgung</h2><p className="mt-1 text-sm text-slate-600">Nur Filialannahmen ab 18.12.2026 · Annahme und Ausgabe im gewählten Zeitraum</p></div></div>
       {statsError?<p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">Filialdaten konnten nicht geladen werden.</p>:!rows?<p className="py-3 text-sm text-slate-500">Filialdaten werden geladen …</p>:!rows.length?<p className="py-3 text-sm text-slate-500">Noch keine Filiale angebunden.</p>:<>
         <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{rows.map(r=>{
           const fresh=r.last_success_at&&(clock-Date.parse(r.last_success_at))/60000<6;
