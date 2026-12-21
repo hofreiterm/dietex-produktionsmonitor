@@ -22,6 +22,7 @@ select f.teile_id, f.erfasst_am as erster_scan, g.letzter_scan, g.scananzahl, g.
   case when f.produktionsort='Lafnitz' then f.filiale='812'
        when f.produktionsort='Wiener Neustadt' then f.filiale='813' else false end as eigenstandort
 from first_scan f join grouped g using (teile_id)
-left join public.warenverfolgung_filialen b on b.filiale=f.filiale;
+left join public.warenverfolgung_filialen b on b.filiale=f.filiale
+where coalesce(f.filiale,'') not in ('814','819','820','823');
 revoke all on public.warenverfolgung_interne_verrechnung from public, anon, authenticated;
 grant select on public.warenverfolgung_interne_verrechnung to authenticated;
