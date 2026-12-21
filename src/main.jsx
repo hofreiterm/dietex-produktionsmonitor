@@ -6826,7 +6826,7 @@ const tourColumns = Object.entries(
               <Button active={view === "urlaubsliste"} onClick={() => goToView("urlaubsliste")}>Urlaubsliste</Button>
             )}
             {!takeoverMode && !expeditMode && (
-              <Button active={view === "warenverfolgung"} onClick={() => goToView("warenverfolgung")}>Warenverfolgung</Button>
+              <><Button active={view === "warenverfolgung"} onClick={() => goToView("warenverfolgung")}>Warenverfolgung</Button><Button active={view === "auftragsverfolgung"} onClick={() => goToView("auftragsverfolgung")}>Auftragsverfolgung</Button></>
             )}
             {!takeoverMode && !expeditMode && (
               <Button onClick={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}>
@@ -6836,7 +6836,8 @@ const tourColumns = Object.entries(
           </nav>
         )}
 
-        {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} />}
+        {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
+        {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}
 
         {view === "urlaubsliste" && !fixedView && (
           <PersonnelLeave
