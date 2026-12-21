@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import Filialverfolgung, { BranchPartTable, branchFields } from "./Filialverfolgung.jsx";
 
 const stations = ["Bekleidung", "Verpackungsware", "Hemden"];
 const fields = "scan_id,erfasst_am,suchende,station,teile_id,auftrag,artikel_nr,artikel,filiale,scanner";
@@ -130,10 +131,12 @@ function ScanDashboard({client}) {
     let active=true;
     const load=async()=>{
       try{
-        const {data,error}=await client.from("warenverfolgung_scans").select(fields).eq(request.kind,request.value).order("erfasst_am",{ascending:false}).order("scan_id").limit(201);
-        if(error)throw error;
-        if(active)setResult({request,rows:data.slice(0,200),more:data.length>200,error:false});
-      }catch{if(active)setResult({request,rows:[],more:false,error:true});}
+        const [scans,parts]=await Promise.all([
+          client.from("warenverfolgung_scans").select(fields).eq(request.kind,request.value).order("erfasst_am",{ascending:false}).order("scan_id").limit(201),
+          client.from("warenverfolgung_filialverlauf").select(branchFields).eq(request.kind,request.value).order("angenommen_am",{ascending:false}).order("teil_key").limit(201)
+        ]);
+        if(active)setResult({request,rows:(scans.data||[]).slice(0,200),more:(scans.data||[]).length>200,error:!!scans.error,branchRows:(parts.data||[]).slice(0,200),branchMore:(parts.data||[]).length>200,branchError:!!parts.error});
+      }catch{if(active)setResult({request,rows:[],more:false,error:true,branchRows:[],branchMore:false,branchError:true});}
     };
     load();
     const timer=window.setInterval(()=>{if(document.visibilityState==="visible")load();},30000);
@@ -151,7 +154,7 @@ function ScanDashboard({client}) {
   const sortedBranches=useMemo(()=>[...(stats?.filialen||[])].sort((a,b)=>a.filiale.localeCompare(b.filiale,"de-AT",{numeric:true})),[stats]);
   return <section className="space-y-4">
     <div className={panel+" flex flex-wrap items-start justify-between gap-3"}>
-      <div><h1 className="text-2xl font-black">Warenverfolgung</h1><p className="mt-1 text-sm text-slate-600">Zentral erfasste Scans aus Lafnitz · Aktualisierung alle 30 Sekunden</p></div>
+      <div><h1 className="text-2xl font-black">Warenverfolgung</h1><p className="mt-1 text-sm text-slate-600">Zentralscans und Filialdaten · Aktualisierung alle 30 Sekunden</p></div>
       <div className="flex items-center gap-2"><span className="text-xs text-slate-500">{summary?"Ansicht aktualisiert: "+syncTime(summary.updated):"Daten werden geladen"}</span><button className={btn} onClick={()=>setRefresh(v=>v+1)}>Aktualisieren</button><button className={btn} onClick={()=>client.auth.signOut({scope:"local"})}>Abmelden</button></div>
     </div>
     {errorHere&&<p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-semibold text-red-800">{errorHere.denied?"Keine Freigabe für diese Auswertung.":"Daten konnten nicht aktualisiert werden. "+(summary?"Letzter erfolgreicher Stand wird angezeigt.":"Bitte erneut versuchen.")}</p>}
@@ -180,8 +183,9 @@ function ScanDashboard({client}) {
       <div className={panel}><h3 className="mb-3 text-lg font-black">Auswertung je Filiale</h3><SummaryTable rows={sortedBranches}/></div>
       <div className={panel}><h3 className="mb-3 text-lg font-black">Tagesleistung</h3><SummaryTable rows={(stats.tage||[]).slice().reverse()} dateRows/></div>
     </div></>:rangeOK&&!errorHere?<div className={panel+" text-slate-600"}>Auswertung wird geladen …</div>:null}
+    <Filialverfolgung client={client} from={from} to={to} today={today} rangeOK={rangeOK} refresh={refresh} clock={clock}/>
     <div className={panel}>
-      <h3 className="text-lg font-black">Teile- und Auftragssuche</h3><p className="mt-1 text-xs text-slate-500">Durchsucht alle vorhandenen Zentralscans, unabhängig vom ausgewählten Datum.</p>
+      <h3 className="text-lg font-black">Teile- und Auftragssuche</h3><p className="mt-1 text-xs text-slate-500">Durchsucht alle vorhandenen Filialdatensätze und Zentralscans, unabhängig vom ausgewählten Datum. Auftragsnummern können in mehreren Filialen vorkommen.</p>
       <form className="mt-3 flex flex-wrap gap-2" onSubmit={startSearch}>
         <select className={control} aria-label="Suchart" value={searchKind} onChange={e=>setSearchKind(e.target.value)}><option value="teile_id">Teile-ID</option><option value="auftrag">Auftragsnummer</option></select>
         <input aria-label="Suchnummer" className={control+" min-w-[200px] flex-1"} placeholder="Nummer eingeben oder scannen" value={needle} onChange={e=>setNeedle(e.target.value)} maxLength={64} autoComplete="off"/>
@@ -189,11 +193,16 @@ function ScanDashboard({client}) {
       </form>
       {searchError&&<p className="mt-2 text-sm text-red-700">{searchError}</p>}
       {request&&<div className="mt-3"><p className="mb-2 text-sm font-bold">{request.kind==="teile_id"?"Teile-ID":"Auftrag"}: {request.value}</p>
-        {!resultHere?<p className="text-sm text-slate-500">Suche läuft …</p>:resultHere.error?<p className="text-sm text-red-700">Suche fehlgeschlagen. Bitte erneut versuchen.</p>:<><p className="mb-2 text-xs text-slate-500">{num(resultHere.rows.length)} Treffer{resultHere.more?" (Anzeige auf 200 begrenzt)":""}</p><ScanTable rows={resultHere.rows} description="Keine Zentralscans zu dieser Nummer gefunden."/></>}
+        {!resultHere?<p className="text-sm text-slate-500">Suche läuft …</p>:<>
+          <h4 className="mb-2 mt-3 text-sm font-black">Filialverlauf</h4>
+          {resultHere.branchError?<p className="text-sm text-red-700">Filialsuche fehlgeschlagen.</p>:<><p className="mb-2 text-xs text-slate-500">{num(resultHere.branchRows.length)} Treffer{resultHere.branchMore?" (Anzeige auf 200 begrenzt)":""}</p><BranchPartTable rows={resultHere.branchRows} description="Keine Filialdatensätze zu dieser Nummer vorhanden."/></>}
+          <h4 className="mb-2 mt-4 text-sm font-black">Zentralscans</h4>
+          {resultHere.error?<p className="text-sm text-red-700">Zentralsuche fehlgeschlagen.</p>:<><p className="mb-2 text-xs text-slate-500">{num(resultHere.rows.length)} Treffer{resultHere.more?" (Anzeige auf 200 begrenzt)":""}</p><ScanTable rows={resultHere.rows} description="Keine Zentralscans zu dieser Nummer gefunden."/></>}
+        </>}
       </div>}
     </div>
     {summary&&<div className={panel}><h3 className="mb-3 text-lg font-black">Letzte Scans im Zeitraum</h3><p className="mb-2 text-xs text-slate-500">Maximal 100 neueste Datensätze.</p><ScanTable rows={summary.recent}/></div>}
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Warenstatus und Fristen:</strong> Aktuell sind nur Zentralscans angebunden. Filialannahme, Rücklieferung und 7-Tage-Warnungen werden erst nach Anschluss dieser Datenquellen verfügbar. Bekleidung und Verpackungsware zeigen erfasste DTScan-Suchen. Hemden zeigen Fertigmeldungen aus Automax; sie belegen nicht automatisch die tatsächliche Auslieferung.</div>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Warenstatus und Fristen:</strong> Lafnitz meldet Annahme und Kassenausgabe; dort ist kein Rücklieferungsscan erforderlich. Fehlende Zentralscans sind kein Nachweis für fehlende Bearbeitung (z. B. lokale Leistungen, ältere Daten). Die 7-Tage-Warnungen bleiben bis zur Prüfung der Datenabdeckung und Artikelzuordnung deaktiviert. DTScan-Suchen und Automax-Fertigmeldungen belegen nicht automatisch eine tatsächliche Auslieferung.</div>
   </section>;
 }
 
