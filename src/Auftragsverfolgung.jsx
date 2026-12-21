@@ -12,7 +12,7 @@ const shift=(day,n)=>{const d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDa
 const duration=h=>h==null?"–":Number(h)<24?Number(h).toLocaleString("de-AT",{maximumFractionDigits:1})+" h":(Number(h)/24).toLocaleString("de-AT",{maximumFractionDigits:1})+" Tage";
 const between=(a,b)=>a&&b?duration((Date.parse(b+"Z")-Date.parse(a+"Z"))/3600000):"–";
 const configuration={
-  gruen:{title:"Grün",label:"Ausgabe bestätigt",hint:"Alle aktiven Teile laut Kasse ausgegeben",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
+  gruen:{title:"Grün",label:"Rückkehr belegt",hint:"Alle aktiven Teile fertig gemeldet oder ausgegeben",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
   orange:{title:"Orange",label:"Ab 4 Tagen",hint:"Rückkehr nicht belegt",style:"bg-orange-100 text-orange-900 border-orange-300",dot:"bg-orange-500"},
   rot:{title:"Rot",label:"Ab 7 Tagen",hint:"Rückkehr nicht belegt",style:"bg-red-100 text-red-900 border-red-300",dot:"bg-red-600"},
   offen:{title:"Offen",label:"Unter 4 Tagen",hint:"Rückkehr noch nicht belegt",style:"bg-slate-100 text-slate-800 border-slate-300",dot:"bg-slate-400"},
@@ -24,7 +24,7 @@ function Ampel({status}) {
   return <span className={"inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-bold "+c.style}><span className={"h-2.5 w-2.5 shrink-0 rounded-full "+c.dot}/>{c.label}</span>;
 }
 const rowKey=r=>[r.filiale,r.auftrag,r.auftragstag].join("|");
-const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at";
+const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden";
 
 function Step({label,value,description,done=false}) {
   return <div className={"relative min-w-0 flex-1 rounded-xl border p-3 "+(done?"border-emerald-200 bg-emerald-50":"border-slate-200 bg-slate-50")}>
@@ -42,7 +42,7 @@ function OrderDetail({client,order,onClose,refresh}) {
     const load=async()=>{
       if(busy||!active)return;busy=true;
       try{
-        const {data,error}=await client.from("warenverfolgung_filialverlauf").select(branchFields)
+        const {data,error}=await client.from("warenverfolgung_filialverlauf").select(branchFields+",rueck_am,rueck_typ")
           .eq("filiale",order.filiale).eq("auftrag",order.auftrag)
           .gte("angenommen_am",order.auftragstag+"T00:00:00").lt("angenommen_am",shift(order.auftragstag,1)+"T00:00:00")
           .order("angenommen_am").order("teil_key").limit(1000);
@@ -58,6 +58,8 @@ function OrderDetail({client,order,onClose,refresh}) {
   const active=rows?.filter(r=>!r.storniert)||[];
   const scans=active.filter(r=>r.zentral_am);
   const issued=active.filter(r=>r.abgeholt);
+  const ready=active.filter(r=>r.rueck_am);
+  const confirmed=active.filter(r=>r.rueck_am||r.abgeholt);
   return <section className={panel+" border-blue-300 ring-1 ring-blue-100"} aria-label="Auftragsdetails">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><div className="flex items-center gap-2 text-xs font-bold text-blue-700"><MapPin size={14}/>{order.filialname} · {order.filiale}</div><h2 className="mt-1 text-2xl font-black">Auftrag {order.auftrag}</h2><p className="mt-1 text-sm text-slate-600">Annahme {ts(order.angenommen_am)} · {fmt(order.teile_aktiv)} aktive Teile{order.teile_storniert?" · "+fmt(order.teile_storniert)+" storniert":""}</p></div>
@@ -68,17 +70,17 @@ function OrderDetail({client,order,onClose,refresh}) {
       <div className="mt-4 grid gap-2 lg:grid-cols-4">
         <Step label="Annahme in Filiale" value={ts(order.angenommen_am)} description={order.filialname} done/>
         <Step label="Produktion / Zentralscan" value={fmt(scans.length)+" / "+fmt(active.length)+" Teile belegt"} description={scans.length?"Lafnitz: "+[...new Set(scans.map(x=>x.zentral_station).filter(Boolean))].join(", "):"Kein verknüpfter Zentralscan"} done={active.length>0&&scans.length===active.length}/>
-        <Step label="Rücklieferung in Filiale" value={order.ruecklieferung_noetig?(active.length>0&&issued.length===active.length?"Spätestens bei Ausgabe belegt":"Nicht bestätigt"):"Nicht erforderlich"} description={order.ruecklieferung_noetig?"Kein separater Rücklieferungszeitpunkt erfasst":"Standort mit Eigenproduktion"} done={order.ruecklieferung_noetig&&active.length>0&&issued.length===active.length}/>
+        <Step label={order.ruecklieferung_noetig?"Rücklieferung in Filiale":"Fertigmeldung in Filiale"} value={fmt(ready.length)+" / "+fmt(active.length)+" Teile fertig gemeldet"} description={order.rueck_stunden!=null?ts(order.letzte_rueckmeldung)+" · nach "+duration(order.rueck_stunden):active.length>0&&confirmed.length===active.length?"Spätestens bei Ausgabe belegt; Rückkehrzeit teils unbekannt":ready.length?"Letzte Fertigmeldung: "+ts(order.letzte_rueckmeldung):order.rueck_scan_angebunden?"Keine Fertigmeldung gefunden":order.ruecklieferung_noetig?"Fertigmeldungen noch nicht angebunden":"Eigenproduktion; kein Rücklieferungsscan erforderlich"} done={active.length>0&&confirmed.length===active.length}/>
         <Step label="Kundenausgabe" value={fmt(issued.length)+" / "+fmt(active.length)+" Teile"} description={order.ausgabe_stunden!=null?"Annahme → letzte Ausgabe: "+duration(order.ausgabe_stunden):order.letzte_ausgabe?"Letzte belegte Ausgabe: "+ts(order.letzte_ausgabe):"Keine bestätigte Ausgabe"} done={active.length>0&&issued.length===active.length}/>
       </div>
       <h3 className="mb-2 mt-5 text-lg font-black">Verlauf je Teil</h3>
       <div className="grid gap-3 xl:grid-cols-2">{rows.map(r=><article key={r.teil_key} className="rounded-xl border border-slate-200 p-3">
-        <div className="flex flex-wrap justify-between gap-2"><div><div className="font-bold">{r.artikel||"Artikel ohne Bezeichnung"}</div><div className="text-xs text-slate-500">Teile-ID {r.teile_id} · Art.-Nr. {r.artikel_nr||"–"}</div></div><span className={"h-fit rounded-full px-2 py-1 text-xs font-bold "+(r.storniert?"bg-slate-100 text-slate-700":r.abgeholt?"bg-emerald-100 text-emerald-800":r.zentral_am?"bg-blue-100 text-blue-800":"bg-slate-100 text-slate-700")}>{r.storniert?"Storniert":r.abgeholt?"Ausgegeben":r.zentral_am?"Zentralscan belegt":"Annahme belegt"}</span></div>
+        <div className="flex flex-wrap justify-between gap-2"><div><div className="font-bold">{r.artikel||"Artikel ohne Bezeichnung"}</div><div className="text-xs text-slate-500">Teile-ID {r.teile_id} · Art.-Nr. {r.artikel_nr||"–"}</div></div><span className={"h-fit rounded-full px-2 py-1 text-xs font-bold "+(r.storniert?"bg-slate-100 text-slate-700":(r.abgeholt||r.rueck_am)?"bg-emerald-100 text-emerald-800":r.zentral_am?"bg-blue-100 text-blue-800":"bg-slate-100 text-slate-700")}>{r.storniert?"Storniert":r.abgeholt?"Ausgegeben":r.rueck_am?"Fertig gemeldet":r.zentral_am?"Zentralscan belegt":"Annahme belegt"}</span></div>
         <ol className="mt-3 space-y-3 border-l-2 border-slate-200 pl-3 text-sm">
           <li><div className="font-semibold">{order.filialname} · angenommen</div><div className="text-xs text-slate-600">{ts(r.angenommen_am)}</div></li>
           {!r.storniert&&<>
             <li><div className="font-semibold">{r.zentral_am?"Lafnitz · "+(r.zentral_station||"Zentralscan"):"Produktion nicht belegt"}</div><div className="text-xs text-slate-600">{r.zentral_am?ts(r.zentral_am)+" · nach "+between(r.angenommen_am,r.zentral_am):"Eigenproduktion / Wiener Neustadt möglich; kein Standortnachweis."}</div></li>
-            <li><div className="font-semibold">{order.ruecklieferung_noetig?"Rücklieferung":"Eigenproduktion"}</div><div className="text-xs text-slate-600">{order.ruecklieferung_noetig?(r.abgeholt?"Ausgabe belegt; genauer Rückkehrzeitpunkt unbekannt":"Kein Rücklieferungsscan vorhanden"):"Kein Rücklieferungsscan erforderlich"}</div></li>
+            <li><div className="font-semibold">{r.rueck_am?order.filialname+" · fertig gemeldet":order.ruecklieferung_noetig?"Rücklieferung":"Eigenproduktion"}</div><div className="text-xs text-slate-600">{r.rueck_am?ts(r.rueck_am)+" · "+(r.rueck_typ==="Beleg"?"Belegmeldung":"Teilmeldung")+" · nach "+between(r.angenommen_am,r.rueck_am):r.abgeholt?"Ausgabe belegt; genauer Rückkehrzeitpunkt unbekannt":order.rueck_scan_angebunden?"Keine Fertigmeldung gefunden":order.ruecklieferung_noetig?"Fertigmeldungen noch nicht angebunden":"Kein Rücklieferungsscan erforderlich"}</div></li>
             <li><div className="font-semibold">{r.abgeholt?"Kundenausgabe · "+order.filialname:"Kundenausgabe nicht belegt"}</div><div className="text-xs text-slate-600">{r.abgeholt?(r.abgeholt_am?ts(r.abgeholt_am)+" · insgesamt "+between(r.angenommen_am,r.abgeholt_am):"Laut Kasse ausgegeben, ohne Zeitangabe"):"Letzter belegter Schritt oben; aktueller Standort unbekannt."}</div></li>
           </>}
         </ol>
@@ -111,7 +113,8 @@ export default function Auftragsverfolgung({client}) {
         if(branch)q=q.eq("filiale",branch);
         if(status)q=q.eq("ampel",status);
         if(query)q=q.ilike(kind==="auftrag"?"auftrag":"suchtext","%"+query+"%");
-        if(sort==="duration")q=q.order("ausgabe_stunden",{ascending:false,nullsFirst:false});
+        if(sort==="returnDuration")q=q.order("rueck_stunden",{ascending:false,nullsFirst:false});
+        else if(sort==="duration")q=q.order("ausgabe_stunden",{ascending:false,nullsFirst:false});
         else if(sort==="age")q=q.order("alter_stunden",{ascending:false,nullsFirst:false});
         else q=q.order("angenommen_am",{ascending:sort==="oldest"});
         const {data,error,count}=await q.order("filiale").order("auftragstag").order("auftrag").range(page*limit,(page+1)*limit-1);
@@ -133,7 +136,7 @@ export default function Auftragsverfolgung({client}) {
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-slate-500">{current?"Aktualisiert "+current.updated.toLocaleTimeString("de-AT"):""}</span><button type="button" className={button} onClick={()=>setRefresh(r=>r+1)}>Aktualisieren</button><button type="button" className={button} onClick={()=>client.auth.signOut({scope:"local"})}>Abmelden</button></div>
     </header>
     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{["gruen","orange","rot","offen"].map(s=>{const c=configuration[s];return <button key={s} type="button" onClick={()=>changed(setStatus)(status===s?"":s)} aria-pressed={status===s} className={c.style+" rounded-2xl border p-4 text-left transition hover:shadow-md "+(status===s?"ring-2 ring-blue-600 ring-offset-2":"")}><div className="flex items-center gap-2 text-lg font-black"><span className={"h-3 w-3 rounded-full "+c.dot}/>{c.title}</div><div className="mt-1 text-sm font-semibold">{c.label}</div><div className="mt-1 text-xs">{c.hint}</div></button>})}</div>
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Aktuelle Datenbasis:</strong> Rücklieferungsscans sind noch nicht angebunden. Grün bedeutet vorerst, dass alle aktiven Teile an der Kasse als ausgegeben erfasst wurden. Orange und Rot zeigen fehlenden Rückkehrnachweis ab 96 bzw. 168 Stunden, nicht zwingend eine verspätete Lieferung. Eigenproduktion und Stornos sind separat. Offene Altdaten sind kein bestätigter Bestand.</div>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Aktuelle Datenbasis:</strong> Grün = alle aktiven Teile fertig gemeldet oder ausgegeben. Ein genauer Rückkehrzeitpunkt wird nur aus den Fertigmeldungen ermittelt. Der Status der Fertigmeldungen steht je Filiale in der Tabelle. Orange/Rot = fehlender Nachweis ab 4/7 Tagen. Eigenproduktion und Stornos bleiben separat.</div>
     <div className={panel}>
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs font-bold text-slate-600">Filiale<select className={control} value={branch} onChange={e=>changed(setBranch)(e.target.value)}><option value="">Alle Filialen</option>{branches.map(b=><option key={b.filiale} value={b.filiale}>{b.name} ({b.filiale})</option>)}</select></label>
@@ -149,7 +152,7 @@ export default function Auftragsverfolgung({client}) {
           <label className="grid min-w-[150px] flex-1 gap-1 text-xs font-bold text-slate-600">Suchbegriff<input className={control} value={needle} onChange={e=>setNeedle(e.target.value)} placeholder="Nummer oder Bezeichnung" maxLength={100}/></label>
           <button type="submit" className="flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800"><Search size={16}/>Suchen</button><button type="button" className={button} onClick={()=>{setNeedle("");changed(setQuery)("")}}>Löschen</button>
         </form>
-        <label className="grid gap-1 text-xs font-bold text-slate-600">Sortierung<select className={control} value={sort} onChange={e=>changed(setSort)(e.target.value)}><option value="oldest">Älteste Annahme zuerst</option><option value="newest">Neueste Annahme zuerst</option><option value="age">Auftragsalter absteigend</option><option value="duration">Dauer bis Ausgabe absteigend</option></select></label>
+        <label className="grid gap-1 text-xs font-bold text-slate-600">Sortierung<select className={control} value={sort} onChange={e=>changed(setSort)(e.target.value)}><option value="oldest">Älteste Annahme zuerst</option><option value="newest">Neueste Annahme zuerst</option><option value="age">Auftragsalter absteigend</option><option value="returnDuration">Dauer bis Fertigmeldung absteigend</option><option value="duration">Dauer bis Ausgabe absteigend</option></select></label>
       </div>
       {!valid&&<p role="alert" className="mt-2 text-red-700 text-sm">Bitte einen gültigen Datumsbereich auswählen.</p>}
     </div>
@@ -158,11 +161,11 @@ export default function Auftragsverfolgung({client}) {
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3"><h2 className="text-lg font-black">{current?fmt(current.count)+" Aufträge":"Aufträge"}</h2><div className="flex items-center gap-2"><span className="text-xs text-slate-600">Seite {page+1} / {Math.max(1,Math.ceil((current?.count||0)/limit))}</span><button type="button" className={button} disabled={page===0} onClick={()=>{setPage(p=>p-1);setSelected(null)}}>Zurück</button><button type="button" className={button} disabled={!current||(page+1)*limit>=current.count} onClick={()=>{setPage(p=>p+1);setSelected(null)}}>Weiter</button></div></div>
       {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">Aufträge konnten nicht aktualisiert werden. {current?"Letzter erfolgreicher Stand: "+current.updated.toLocaleTimeString("de-AT"):"Bitte erneut versuchen."}</p>}
       {!current&&!error?<p className="p-3 text-sm text-slate-500">Aufträge werden geladen …</p>:current&&!current.rows.length?<p className="p-3 text-sm text-slate-500">Keine Aufträge zu diesen Filtern.</p>:current&&<div className="overflow-x-auto"><table className="w-full text-left text-sm whitespace-nowrap">
-        <thead className="bg-slate-100 text-slate-600"><tr>{["Ampel","Auftrag","Filiale","Annahme","Teile ausgegeben","Dauer / Alter","Datenstand",""].map((x,i)=><th key={i} className="p-3">{x}</th>)}</tr></thead>
+        <thead className="bg-slate-100 text-slate-600"><tr>{["Ampel","Auftrag","Filiale","Annahme","Rückkehr belegt","Teile ausgegeben","Dauer / Alter","Datenstand",""].map((x,i)=><th key={i} className="p-3">{x}</th>)}</tr></thead>
         <tbody>{current.rows.map(r=><tr key={rowKey(r)} className={"cursor-pointer border-b last:border-b-0 hover:bg-blue-50 "+(shown&&rowKey(shown)===rowKey(r)?"bg-blue-50":"")} onClick={()=>selectOrder(r)}>
           <td className="p-3"><Ampel status={r.ampel}/>{r.altdaten&&<span className="ml-1 text-xs text-slate-500">Altdaten</span>}</td><td className="p-3"><button type="button" className="font-black text-blue-700 underline-offset-2 hover:underline" onClick={e=>{e.stopPropagation();selectOrder(r)}}>{r.auftrag}</button></td><td className="p-3 font-semibold">{r.filialname}</td><td className="p-3 tabular-nums">{ts(r.angenommen_am)}</td>
-          <td className="p-3"><span className="font-bold">{fmt(r.teile_ausgegeben)} / {fmt(r.teile_aktiv)}</span>{r.teile_storniert>0&&<span className="ml-2 text-xs text-slate-500">+{r.teile_storniert} storniert</span>}</td>
-          <td className="p-3 tabular-nums font-semibold">{r.ampel==="gruen"?(r.ausgabe_stunden==null?"Ohne Zeitangabe":duration(r.ausgabe_stunden)):r.ampel==="storniert"?"–":duration(r.alter_stunden)}<div className="text-xs font-normal text-slate-500">{r.ampel==="gruen"?"bis zur Ausgabe":r.ampel==="storniert"?"":"seit Annahme"}</div></td>
+          <td className="p-3"><span className="font-bold">{fmt(r.teile_rueckbelegt)} / {fmt(r.teile_aktiv)}</span><div className="text-xs text-slate-500">{r.rueck_scan_angebunden?fmt(r.teile_rueckgemeldet)+" fertig gemeldet":"Scandaten noch nicht angebunden"}</div></td><td className="p-3"><span className="font-bold">{fmt(r.teile_ausgegeben)} / {fmt(r.teile_aktiv)}</span>{r.teile_storniert>0&&<span className="ml-2 text-xs text-slate-500">+{r.teile_storniert} storniert</span>}</td>
+          <td className="p-3 tabular-nums font-semibold">{r.ampel==="gruen"?(r.rueck_stunden!=null?duration(r.rueck_stunden):r.ausgabe_stunden!=null?duration(r.ausgabe_stunden):"Ohne Rückkehrzeit"):r.ampel==="storniert"?"–":duration(r.alter_stunden)}<div className="text-xs font-normal text-slate-500">{r.ampel==="gruen"?(r.rueck_stunden!=null?"bis Fertigmeldung":r.ausgabe_stunden!=null?"bis Ausgabe (Rückkehrzeit unbekannt)":""):r.ampel==="storniert"?"":"seit Annahme"}</div></td>
           <td className="p-3 text-xs">{r.last_success_at&&Date.now()-Date.parse(r.last_success_at)<360000?<span className="text-emerald-700">Aktuell</span>:<span className="font-semibold text-amber-700">Quelle älter / unbekannt</span>}</td><td className="p-3 text-blue-700"><ArrowRight size={17}/></td>
         </tr>)}</tbody>
       </table></div>}
