@@ -9,6 +9,36 @@ const empty=()=>({offen:0,zentral:0,filialabschluss:0});
 const sum=rows=>rows.reduce((a,r)=>({offen:a.offen+Number(r.offen||0),zentral:a.zentral+Number(r.zentral||0),filialabschluss:a.filialabschluss+Number(r.filialabschluss||0)}),empty());
 const by=(rows,key)=>{const map=new Map();for(const r of rows){const k=key(r);if(!map.has(k))map.set(k,[]);map.get(k).push(r);}return [...map.entries()];};
 const names=["Mo","Di","Mi","Do","Fr"];
+const categories=["Bekleidung","Hemden","Verpackungsware","Teppiche / Leder / Schneiderei","Nicht zugeordnet"];
+const categoryColors=["bg-indigo-600","bg-sky-500","bg-teal-500","bg-amber-500","bg-slate-400"];
+function articleGroup(row){
+  const n=String(row.artikel||"").split(/\r?\n/)[0].toLocaleLowerCase("de-AT").trim();
+  const id=String(row.artikel_nr||"");
+  if(id==="400137"||id==="500510"||id==="300126"||id==="400122"||/schneiderei|\bnäh\.?|\bteppich|\bleder|\bpelz|\bvelour|\breparatur|\bzip[p]?\b/.test(n))return categories[3];
+  if(!n||/gutschein|hermes|gebühren|retoure|rekl[a.]|miete|verpackungspauschale|kleidersack|^diverses$/.test(n))return categories[4];
+  if(/hemd|bluse/.test(n))return categories[1];
+  if(/decke|polster|matratz|kissen|tuchent|leintuch|bett|vorhang|tisch|\btt\b|sitzauflage|handtuch|duschtuch|geschirrtuch|taschentuch|putztuch|microfaser|flachwäsch|frottee|haushaltswäsch|mangel|badematte|wc.matte|gardine|bezug|\bwäsche\b|\bwaschen\b/.test(n))return categories[2];
+  if(/hose|rock|sakko|blazer|anzug|gilet|kleid|pulli|pullover|polo|weste|jacke|mantel|shirt|\btop\b|dirndl|schürze|overall|krawatte|fliege|schal|\btuch\b|hut|kappe|mütze|uniform|kasack|trenchcoat|tracht|stola|bolero|betrieb[s]?w[aä]sche/.test(n))return categories[0];
+  return categories[4];
+}
+
+function TourRow({t,client,canEdit,onSaved}){
+  const [editing,setEditing]=useState(false),[draft,setDraft]=useState([]),[original,setOriginal]=useState([]),[saving,setSaving]=useState(false),[message,setMessage]=useState("");
+  const start=()=>{setOriginal([...t.abholzeiten]);setDraft(t.abholzeiten.map(x=>x?x.slice(0,5):""));setMessage("");setEditing(true);};
+  const save=async()=>{
+    if(!draft.some(Boolean)){setMessage("Mindestens eine Abholung pro Woche erforderlich.");return;}
+    setSaving(true);setMessage("");
+    try{
+      const {data,error}=await client.rpc("warenverfolgung_tourplan_speichern",{p_pos:t.pos,p_bisher:original,p_neu:draft.map(x=>x||null)});
+      if(error)throw error;
+      if(data!==true){setMessage("Der Plan wurde zwischenzeitlich geändert. Bitte abbrechen und neu bearbeiten.");onSaved();return;}
+      setEditing(false);setMessage("Gespeichert");onSaved();
+    }catch{setMessage("Speichern fehlgeschlagen. Bitte erneut versuchen.");}
+    finally{setSaving(false);}
+  };
+  return <tr className="border-b last:border-b-0"><td className="px-3 py-2 font-semibold">{t.name}</td>{t.direkt?<td colSpan={5} className="px-3 py-2 text-slate-600">Direktannahme · nächster Produktionstag</td>:t.abholzeiten.map((time,i)=><td key={i} className="px-3 py-2 tabular-nums">{editing?<input type="time" step="60" aria-label={t.name+" "+names[i]} disabled={saving} className="w-[110px] rounded-lg border border-slate-300 px-2 py-1" value={draft[i]||""} onChange={e=>setDraft(a=>a.map((v,j)=>j===i?e.target.value:v))}/>:time?time.slice(0,5):"–"}{editing&&draft[i]&&<button type="button" aria-label={t.name+" "+names[i]+" Abholung entfernen"} disabled={saving} className="ml-1 rounded border px-1 text-slate-500" onClick={()=>setDraft(a=>a.map((v,j)=>j===i?"":v))}>×</button>}</td>)}<td className={"px-3 py-2 text-xs "+(t.last_success_at?"text-slate-600":"font-bold text-amber-800")}>{t.last_success_at?timeFmt(t.last_success_at):"Nicht angebunden"}</td>{canEdit&&<td className="px-3 py-2 text-right">{!t.direkt&&(editing?<div className="flex items-center justify-end gap-1"><button type="button" disabled={saving} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50" onClick={save}>{saving?"Speichert …":"Speichern"}</button><button type="button" disabled={saving} className={button} onClick={()=>{setEditing(false);setMessage("")}}>Abbrechen</button></div>:<button type="button" className={button} onClick={start}>Bearbeiten</button>)}{message&&<div role="status" className={"mt-1 whitespace-normal text-xs "+(message==="Gespeichert"?"text-emerald-700":"text-red-700")}>{message}</div>}</td>}</tr>;
+}
+
 
 function Metric({title,value,note,color="text-slate-900",onClick,active}){
   const cls=panel+" text-left "+(active?"ring-2 ring-blue-500 border-blue-300 ":"")+(onClick?"hover:bg-slate-50 cursor-pointer":"");
@@ -18,7 +48,8 @@ function Metric({title,value,note,color="text-slate-900",onClick,active}){
 
 export default function Bearbeitungsvorschau({client}){
   const [snapshot,setSnapshot]=useState(null),[error,setError]=useState(false),[refresh,setRefresh]=useState(0);
-  const [day,setDay]=useState(""),[branch,setBranch]=useState("");
+  const [day,setDay]=useState(""),[branch,setBranch]=useState(""),[groupFilter,setGroupFilter]=useState("");
+  const [canEdit,setCanEdit]=useState(false);
   useEffect(()=>{
     let active=true,busy=false;
     const load=async()=>{
@@ -27,6 +58,7 @@ export default function Bearbeitungsvorschau({client}){
         const {data,error}=await client.rpc("warenverfolgung_bearbeitungsvorschau");
         if(error||!data||!Array.isArray(data.touren)||!Array.isArray(data.gruppen)||!Array.isArray(data.tage)||!data.touren.length)throw error||new Error("Keine Datenfreigabe");
         if(active){setSnapshot(data);setError(false);}
+        try{const permission=await client.rpc("warenverfolgung_tourplan_editierbar");if(active)setCanEdit(!permission.error&&permission.data===true);}catch{if(active)setCanEdit(false);}
       }catch{if(active)setError(true);}
       finally{busy=false;}
     };
@@ -48,10 +80,10 @@ export default function Bearbeitungsvorschau({client}){
   const selectedTotals=sum(selectedRows);
   const perBranch=useMemo(()=>by(selectedRows,r=>r.filiale).map(([filiale,rows])=>({filiale,...sum(rows)})).sort((a,b)=>b.offen-a.offen),[selectedRows]);
   const perArticle=useMemo(()=>by(selectedRows,r=>JSON.stringify([r.artikel_nr,r.artikel])).map(([,rows])=>({artikel_nr:rows[0].artikel_nr,artikel:rows[0].artikel,...sum(rows)})).sort((a,b)=>b.offen-a.offen),[selectedRows]);
-  const max=Math.max(1,...tage.map(d=>totals(d).offen));
+  const dailyGroups=d=>{const counts=Object.fromEntries(categories.map(g=>[g,0]));for(const r of scoped)if(d==="backlog"?r.datum==null:r.datum===d)counts[articleGroup(r)]+=Number(r.offen||0);return counts;};
   const [articleQuery,setArticleQuery]=useState("");
   const q=articleQuery.trim().toLocaleLowerCase("de-AT");
-  const filtered=perArticle.filter(r=>!q||[r.artikel,r.artikel_nr].some(x=>String(x||"").toLocaleLowerCase("de-AT").includes(q)));
+  const filtered=perArticle.filter(r=>(!groupFilter||articleGroup(r)===groupFilter)&&(!q||[r.artikel,r.artikel_nr].some(x=>String(x||"").toLocaleLowerCase("de-AT").includes(q))));
   const selectedLabel=selected==="backlog"?"Rückstand · rechnerisch überfällig":dayFmt(selected);
   return <section className="space-y-4">
     <header className={panel+" flex flex-wrap items-start justify-between gap-3"}>
@@ -74,9 +106,14 @@ export default function Bearbeitungsvorschau({client}){
       <div className={panel}>
         <h2 className="text-lg font-black">Nächste Produktionstage</h2>
         <p className="mt-1 text-xs text-slate-500">Nur bereits angenommene, noch offene Ware – keine Hochrechnung zukünftiger Annahmen. Tag auswählen für Details.</p>
-        <div className="mt-4 flex min-w-0 flex-wrap gap-2">{tage.map(d=><button type="button" key={d} onClick={()=>setDay(d)} aria-pressed={selected===d} className={"min-w-[94px] flex-1 rounded-xl border p-2 text-center "+(selected===d?"border-blue-400 bg-blue-50 ring-1 ring-blue-300":"border-slate-200 hover:bg-slate-50")}>
-          <div className="text-xs font-bold">{dayFmt(d)}</div><div className="mt-1 text-lg font-black tabular-nums">{fmt(totals(d).offen)}</div><div className="mx-auto mt-2 flex h-20 w-8 items-end rounded-t bg-slate-100"><div className="w-full rounded-t bg-blue-600" style={{height:(totals(d).offen/max*100)+"%"}}/></div>
-        </button>)}</div>
+        <div className="mt-3 overflow-x-auto"><table className="w-full text-sm text-left whitespace-nowrap">
+          <thead className="bg-slate-100 text-slate-700"><tr><th className="px-3 py-3">Produktionstag</th>{categories.map((g,i)=><th key={g} className="px-3 py-3 text-right"><span className={"mr-1 inline-block h-2.5 w-2.5 rounded-full "+categoryColors[i]}/>{g}</th>)}<th className="px-3 py-3 text-right">Gesamt</th></tr></thead>
+          <tbody>{[...tage,"backlog"].map(d=>{const c=dailyGroups(d);return <tr key={d} className={"border-b last:border-b-0 "+(selected===d?"bg-blue-50":"hover:bg-slate-50")}>
+            <td className="px-3 py-2"><button type="button" className="font-bold text-blue-800 hover:underline" onClick={()=>{setDay(d);setGroupFilter("")}}>{d==="backlog"?"Rückstand":dayFmt(d)}</button></td>
+            {categories.map(g=><td key={g} className="px-3 py-2 text-right tabular-nums"><button type="button" aria-label={(d==="backlog"?"Rückstand":dayFmt(d))+" "+g+" "+fmt(c[g])+" offen"} className={"min-w-[32px] rounded px-1 py-1 hover:bg-blue-100 "+(selected===d&&groupFilter===g?"bg-blue-200 font-black":"")} onClick={()=>{setDay(d);setGroupFilter(g)}}>{fmt(c[g])}</button></td>)}
+            <td className="px-3 py-2 text-right font-black tabular-nums">{fmt(totals(d).offen)}</td></tr>})}</tbody>
+        </table></div>
+        <p className="mt-2 text-xs text-slate-500">Spalten zeigen offene Teile-IDs. Klicke auf eine Gruppenzahl, um die zugehörigen Artikel zu sehen. Nicht zugeordnet umfasst unklare Artikel und Positionen wie Gebühren oder Gutscheine.</p>
       </div>
       <div className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">{selectedLabel}</h2><span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-bold text-blue-900">{fmt(selectedTotals.offen)} offen</span></div>
@@ -88,12 +125,13 @@ export default function Bearbeitungsvorschau({client}){
         </table>{!perBranch.length&&<p className="py-3 text-sm text-slate-500">Derzeit keine passenden Annahmen.</p>}</div>
       </div>
       <div className={panel}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">Artikel für {selectedLabel}</h2><input aria-label="Artikel suchen" placeholder="Artikel oder Art.-Nr." className="rounded-xl border border-slate-300 px-3 py-2 text-sm" value={articleQuery} onChange={e=>setArticleQuery(e.target.value)}/></div>
-        <div className="mt-3 max-h-[480px] overflow-auto"><table className="w-full text-left text-sm"><thead className="sticky top-0 bg-slate-100 text-slate-600"><tr><th className="px-3 py-2">Artikel</th><th className="px-3 py-2 text-right">Offen</th><th className="px-3 py-2 text-right">Zentral erfasst</th></tr></thead><tbody>{filtered.map(r=><tr key={JSON.stringify([r.artikel_nr,r.artikel])} className="border-b last:border-b-0"><td className="px-3 py-2 font-semibold">{r.artikel||"–"}<div className="text-xs font-normal text-slate-500">{r.artikel_nr||"–"}</div></td><td className="px-3 py-2 text-right font-bold text-blue-800">{fmt(r.offen)}</td><td className="px-3 py-2 text-right">{fmt(r.zentral)}</td></tr>)}</tbody></table>{!filtered.length&&<p className="py-3 text-sm text-slate-500">Keine Artikel zu dieser Auswahl.</p>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">Artikel für {selectedLabel}</h2><div className="flex flex-wrap gap-2"><select aria-label="Artikelgruppe auswählen" className="rounded-xl border border-slate-300 px-3 py-2 text-sm" value={groupFilter} onChange={e=>setGroupFilter(e.target.value)}><option value="">Alle Artikelgruppen</option>{categories.map(g=><option key={g} value={g}>{g}</option>)}</select><input aria-label="Artikel suchen" placeholder="Artikel oder Art.-Nr." className="rounded-xl border border-slate-300 px-3 py-2 text-sm" value={articleQuery} onChange={e=>setArticleQuery(e.target.value)}/></div></div>
+        <div className="mt-3 max-h-[480px] overflow-auto"><table className="w-full text-left text-sm"><thead className="sticky top-0 bg-slate-100 text-slate-600"><tr><th className="px-3 py-2">Artikel</th><th className="px-3 py-2 text-right">Offen</th><th className="px-3 py-2 text-right">Zentral erfasst</th></tr></thead><tbody>{categories.map((g,i)=>{const rows=filtered.filter(r=>articleGroup(r)===g);return rows.length?<React.Fragment key={g}><tr className="bg-slate-50 border-y"><td className="px-3 py-2 font-black"><span className={"mr-2 inline-block h-2.5 w-2.5 rounded-full "+categoryColors[i]}/>{g}</td><td className="px-3 py-2 text-right font-black">{fmt(sum(rows).offen)}</td><td className="px-3 py-2 text-right font-bold">{fmt(sum(rows).zentral)}</td></tr>{rows.map(r=><tr key={JSON.stringify([r.artikel_nr,r.artikel])} className="border-b last:border-b-0"><td className="px-3 py-2 font-semibold">{r.artikel||"–"}<div className="text-xs font-normal text-slate-500">{r.artikel_nr||"–"}</div></td><td className="px-3 py-2 text-right font-bold text-blue-800">{fmt(r.offen)}</td><td className="px-3 py-2 text-right">{fmt(r.zentral)}</td></tr>)}</React.Fragment>:null})}</tbody></table>{!filtered.length&&<p className="py-3 text-sm text-slate-500">Keine Artikel zu dieser Auswahl.</p>}</div>
       </div>
       <details className={panel}><summary className="cursor-pointer text-lg font-black">Tourenplan &amp; Datenabdeckung</summary>
         <p className="mt-2 text-sm text-slate-600">Abholzeit = Annahmeschluss für diese Tour; Anlieferung am selben Tag angenommen. Lafnitz: ohne Tour. Mo → Di · Di → Mi · Mi → Do · Do/Fr → Mo.</p>
-        <div className="mt-4 overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm"><thead className="bg-slate-100 text-slate-600"><tr>{["Filiale",...names,"Kassendaten"].map(x=><th key={x} className="px-3 py-2">{x}</th>)}</tr></thead><tbody>{touren.map(t=><tr key={t.pos} className="border-b last:border-b-0"><td className="px-3 py-2 font-semibold">{t.name}</td>{t.direkt?<td colSpan={5} className="px-3 py-2 text-slate-600">Direktannahme · nächster Produktionstag</td>:t.abholzeiten.map((time,i)=><td key={i} className="px-3 py-2 tabular-nums">{time?time.slice(0,5):"–"}</td>)}<td className={"px-3 py-2 text-xs "+(t.last_success_at?"text-slate-600":"font-bold text-amber-800")}>{t.last_success_at?timeFmt(t.last_success_at):"Nicht angebunden"}</td></tr>)}</tbody></table></div>
+        {canEdit&&<p className="mt-2 text-sm text-slate-600">Je Filiale bearbeiten und speichern. Leeres Zeitfeld = keine Abholung. Die Änderung gilt für den wiederkehrenden Wochenplan und berechnet alle offenen Soll-Termine neu; Lafnitz bleibt Direktannahme.</p>}
+        <div className="mt-4 overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm"><thead className="bg-slate-100 text-slate-600"><tr>{["Filiale",...names,"Kassendaten",...(canEdit?["Aktion"]:[])].map(x=><th key={x} className="px-3 py-2">{x}</th>)}</tr></thead><tbody>{touren.map(t=><TourRow key={t.pos} t={t} client={client} canEdit={canEdit} onSaved={()=>setRefresh(x=>x+1)}/>)}</tbody></table></div>
       </details>
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Planungsgrundlage:</strong> Annahmen ab 18.12.2026; jede importierte Teile-ID wird einem Soll-Termin zugeordnet. Die tatsächliche Abholung oder der Eingang in Lafnitz ist damit nicht bestätigt. Noch nicht gemeldete Eigenproduktion kann die Vorschau überhöhen; Sammelpositionen können physische Stückzahlen unterschätzen. Feiertage, Betriebsurlaub, Sondertouren und zukünftige Annahmen sind im Regelplan noch nicht berücksichtigt.</div>
     </>}
