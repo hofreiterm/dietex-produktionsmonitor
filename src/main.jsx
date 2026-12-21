@@ -6,6 +6,7 @@ import { MessageCircle, Mic, Phone } from "lucide-react";
 import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
 import PersonnelLeave, { useLeaveAccess, useLeaveRows } from "./PersonnelLeave.jsx";
+import Warenverfolgung from "./Warenverfolgung.jsx";
 import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } from "./personnel-leave.js";
 import personnelFloorPlanUrl from "./assets/plan-waescherei-putzerei.jpg";
 import tvFloorPlanUrl from "./assets/tv-grundriss.jpg";
@@ -6825,12 +6826,17 @@ const tourColumns = Object.entries(
               <Button active={view === "urlaubsliste"} onClick={() => goToView("urlaubsliste")}>Urlaubsliste</Button>
             )}
             {!takeoverMode && !expeditMode && (
+              <Button active={view === "warenverfolgung"} onClick={() => goToView("warenverfolgung")}>Warenverfolgung</Button>
+            )}
+            {!takeoverMode && !expeditMode && (
               <Button onClick={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}>
                 Pflegehilfe
               </Button>
             )}
           </nav>
         )}
+
+        {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} />}
 
         {view === "urlaubsliste" && !fixedView && (
           <PersonnelLeave
