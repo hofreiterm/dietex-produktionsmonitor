@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Auftragsverfolgung from "./Auftragsverfolgung.jsx";
 import InterneVerrechnung from "./InterneVerrechnung.jsx";
+import Bearbeitungsvorschau from "./Bearbeitungsvorschau.jsx";
 import Filialverfolgung, { BranchPartTable, branchFields } from "./Filialverfolgung.jsx";
 
 const stations = ["Bekleidung", "Verpackungsware", "Hemden", "Wiener Neustadt"];
@@ -231,8 +232,8 @@ export default function Warenverfolgung({client,mode="scans"}) {
     const timer=window.setInterval(check,30000);
     return()=>{active=false;window.clearInterval(timer);};
   },[client,userId]);
-  if(userId===null)return <section className={panel+" mx-auto max-w-lg text-center"}><h1 className="text-2xl font-black">Warenverfolgung</h1><p className="my-4 text-sm text-slate-600">Bitte mit deinem bestehenden EDV-Konto anmelden, um die Scandaten und Auswertungen zu öffnen.</p><a className={primary+" inline-block"} href={"/?portal=personalplanung&view="+(mode==="billing"?"interneverrechnung":mode==="orders"?"auftragsverfolgung":"warenverfolgung")}>Anmelden</a></section>;
+  if(userId===null)return <section className={panel+" mx-auto max-w-lg text-center"}><h1 className="text-2xl font-black">Warenverfolgung</h1><p className="my-4 text-sm text-slate-600">Bitte mit deinem bestehenden EDV-Konto anmelden, um die Scandaten und Auswertungen zu öffnen.</p><a className={primary+" inline-block"} href={"/?portal=personalplanung&view="+(mode==="billing"?"interneverrechnung":mode==="orders"?"auftragsverfolgung":mode==="forecast"?"bearbeitungsvorschau":"warenverfolgung")}>Anmelden</a></section>;
   if(!userId||permission?.userId!==userId)return <section className={panel}>Berechtigung wird geprüft …</section>;
   if(permission.state!=="allowed")return <section className={panel}><h1 className="text-xl font-black">Warenverfolgung</h1><p className="my-3 text-sm text-slate-600">{permission.state==="error"?"Berechtigung konnte nicht überprüft werden.":"Dieses Konto hat noch keine Freigabe für die Warenverfolgung."}</p><button className={btn} onClick={()=>client.auth.signOut({scope:"local"})}>Abmelden</button></section>;
-  return mode==="billing"?<InterneVerrechnung client={client} key={userId}/>:mode==="orders"?<Auftragsverfolgung client={client} key={userId}/>:<ScanDashboard client={client} key={userId}/>;
+  return mode==="forecast"?<Bearbeitungsvorschau client={client} key={userId}/>:mode==="billing"?<InterneVerrechnung client={client} key={userId}/>:mode==="orders"?<Auftragsverfolgung client={client} key={userId}/>:<ScanDashboard client={client} key={userId}/>;
 }

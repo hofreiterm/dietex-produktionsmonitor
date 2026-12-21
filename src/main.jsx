@@ -6826,7 +6826,7 @@ const tourColumns = Object.entries(
               <Button active={view === "urlaubsliste"} onClick={() => goToView("urlaubsliste")}>Urlaubsliste</Button>
             )}
             {!takeoverMode && !expeditMode && (
-              <><Button active={view === "warenverfolgung"} onClick={() => goToView("warenverfolgung")}>Warenverfolgung</Button><Button active={view === "auftragsverfolgung"} onClick={() => goToView("auftragsverfolgung")}>Auftragsverfolgung</Button><Button active={view === "interneverrechnung"} onClick={() => goToView("interneverrechnung")}>Interne Verrechnung</Button></>
+              <><Button active={view === "warenverfolgung"} onClick={() => goToView("warenverfolgung")}>Warenverfolgung</Button><Button active={view === "auftragsverfolgung"} onClick={() => goToView("auftragsverfolgung")}>Auftragsverfolgung</Button><Button active={view === "bearbeitungsvorschau"} onClick={() => goToView("bearbeitungsvorschau")}>Bearbeitungsvorschau</Button><Button active={view === "interneverrechnung"} onClick={() => goToView("interneverrechnung")}>Interne Verrechnung</Button></>
             )}
             {!takeoverMode && !expeditMode && (
               <Button onClick={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}>
@@ -6838,6 +6838,7 @@ const tourColumns = Object.entries(
 
         {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
         {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}
+        {view === "bearbeitungsvorschau" && !fixedView && <Warenverfolgung client={supabase} mode="forecast" key="forecast" />}
         {view === "interneverrechnung" && !fixedView && <Warenverfolgung client={supabase} mode="billing" key="billing" />}
 
         {view === "urlaubsliste" && !fixedView && (
