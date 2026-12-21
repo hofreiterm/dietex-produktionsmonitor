@@ -8,6 +8,7 @@ const button="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font
 const fmt=n=>Number(n||0).toLocaleString("de-AT");
 const ts=s=>s?s.slice(8,10)+"."+s.slice(5,7)+"."+s.slice(0,4)+" "+s.slice(11,16):"–";
 const austriaDay=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Vienna",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const TRACKING_START="2026-12-18";
 const shift=(day,n)=>{const d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
 const duration=h=>h==null?"–":Number(h)<24?Number(h).toLocaleString("de-AT",{maximumFractionDigits:1})+" h":(Number(h)/24).toLocaleString("de-AT",{maximumFractionDigits:1})+" Tage";
 const between=(a,b)=>a&&b?duration((Date.parse(b+"Z")-Date.parse(a+"Z"))/3600000):"–";
@@ -91,13 +92,14 @@ function OrderDetail({client,order,onClose,refresh}) {
 }
 export default function Auftragsverfolgung({client}) {
   const today=austriaDay();
-  const [from,setFrom]=useState(()=>shift(today,-30)),[to,setTo]=useState(today);
+  const recentStart=shift(today,-30)<TRACKING_START?TRACKING_START:shift(today,-30);
+  const [from,setFrom]=useState(recentStart),[to,setTo]=useState(today);
   const [branch,setBranch]=useState(""),[status,setStatus]=useState(""),[kind,setKind]=useState("auftrag");
   const [needle,setNeedle]=useState(""),[query,setQuery]=useState("");
   const [sort,setSort]=useState("oldest"),[page,setPage]=useState(0),[refresh,setRefresh]=useState(0);
   const [branches,setBranches]=useState([]),[data,setData]=useState(null),[error,setError]=useState(false),[selected,setSelected]=useState(null);
   const detailAnchor=useRef(null);
-  const limit=50,valid=!from||!to||from<=to;
+  const limit=50,valid=(!from||from>=TRACKING_START)&&(!to||to>=TRACKING_START)&&(!from||!to||from<=to);
   const key=JSON.stringify([from,to,branch,status,kind,query,sort,page]);
   const current=data?.key===key?data:null;
   useEffect(()=>{let active=true;client.from("warenverfolgung_filialen").select("filiale,name").order("name").then(({data,error})=>{if(active&&!error)setBranches(data||[])});return()=>{active=false}},[client,refresh]);
@@ -132,19 +134,19 @@ export default function Auftragsverfolgung({client}) {
   const shown=selected?(current?.rows.find(r=>rowKey(r)===rowKey(selected))||(current?null:selected)):null;
   return <section className="space-y-4">
     <header className={panel+" flex flex-wrap items-start justify-between gap-3"}>
-      <div><h1 className="text-2xl font-black">Auftragsverfolgung</h1><p className="mt-1 text-sm text-slate-600">Alle importierten Aufträge · Annahme, Produktion, Rücklieferung und Kundenausgabe</p></div>
+      <div><h1 className="text-2xl font-black">Auftragsverfolgung</h1><p className="mt-1 text-sm text-slate-600">Aufträge ab Annahme 18.12.2026 · Produktion, Rücklieferung und Kundenausgabe</p></div>
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-slate-500">{current?"Aktualisiert "+current.updated.toLocaleTimeString("de-AT"):""}</span><button type="button" className={button} onClick={()=>setRefresh(r=>r+1)}>Aktualisieren</button><button type="button" className={button} onClick={()=>client.auth.signOut({scope:"local"})}>Abmelden</button></div>
     </header>
     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{["gruen","orange","rot","offen"].map(s=>{const c=configuration[s];return <button key={s} type="button" onClick={()=>changed(setStatus)(status===s?"":s)} aria-pressed={status===s} className={c.style+" rounded-2xl border p-4 text-left transition hover:shadow-md "+(status===s?"ring-2 ring-blue-600 ring-offset-2":"")}><div className="flex items-center gap-2 text-lg font-black"><span className={"h-3 w-3 rounded-full "+c.dot}/>{c.title}</div><div className="mt-1 text-sm font-semibold">{c.label}</div><div className="mt-1 text-xs">{c.hint}</div></button>})}</div>
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Aktuelle Datenbasis:</strong> Grün = alle aktiven Teile fertig gemeldet oder ausgegeben. Ein genauer Rückkehrzeitpunkt wird nur aus den Fertigmeldungen ermittelt. Der Status der Fertigmeldungen steht je Filiale in der Tabelle. Orange/Rot = fehlender Nachweis ab 4/7 Tagen. Eigenproduktion und Stornos bleiben separat.</div>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Stichtag 18.12.2026:</strong> Ältere Annahmen bleiben außerhalb der Auftragsverfolgung; Zentralscans werden weiterhin erfasst. Grün = alle aktiven Teile fertig gemeldet oder ausgegeben. Ein genauer Rückkehrzeitpunkt wird nur aus den Fertigmeldungen ermittelt. Der Status der Fertigmeldungen steht je Filiale in der Tabelle. Orange/Rot = fehlender Nachweis ab 4/7 Tagen. Eigenproduktion und Stornos bleiben separat.</div>
     <div className={panel}>
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs font-bold text-slate-600">Filiale<select className={control} value={branch} onChange={e=>changed(setBranch)(e.target.value)}><option value="">Alle Filialen</option>{branches.map(b=><option key={b.filiale} value={b.filiale}>{b.name} ({b.filiale})</option>)}</select></label>
         <label className="grid gap-1 text-xs font-bold text-slate-600">Ampel / Status<select className={control} value={status} onChange={e=>changed(setStatus)(e.target.value)}><option value="">Alle Status</option>{Object.entries(configuration).map(([v,c])=><option key={v} value={v}>{c.title} · {c.label}</option>)}</select></label>
-        <label className="grid gap-1 text-xs font-bold text-slate-600">Annahme von<input type="date" className={control} value={from} onChange={e=>changed(setFrom)(e.target.value)}/></label>
-        <label className="grid gap-1 text-xs font-bold text-slate-600">Bis<input type="date" className={control} value={to} onChange={e=>changed(setTo)(e.target.value)}/></label>
-        <button type="button" className={button} onClick={()=>{setFrom("");setTo("");setPage(0);setSelected(null)}}>Alle vorhandenen</button>
-        <button type="button" className={button} onClick={()=>{setFrom(shift(today,-30));setTo(today);setPage(0);setSelected(null)}}>Letzte 30 Tage</button>
+        <label className="grid gap-1 text-xs font-bold text-slate-600">Annahme von<input type="date" min={TRACKING_START} className={control} value={from} onChange={e=>changed(setFrom)(e.target.value)}/></label>
+        <label className="grid gap-1 text-xs font-bold text-slate-600">Bis<input type="date" min={TRACKING_START} className={control} value={to} onChange={e=>changed(setTo)(e.target.value)}/></label>
+        <button type="button" className={button} onClick={()=>{setFrom(TRACKING_START);setTo("");setPage(0);setSelected(null)}}>Alle seit Stichtag</button>
+        <button type="button" className={button} onClick={()=>{setFrom(recentStart);setTo(today);setPage(0);setSelected(null)}}>Letzte 30 Tage</button>
       </div>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <form className="flex min-w-[240px] flex-1 flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();changed(setQuery)(needle.trim().replace(/[%_*]/g,""));}}>
@@ -154,7 +156,7 @@ export default function Auftragsverfolgung({client}) {
         </form>
         <label className="grid gap-1 text-xs font-bold text-slate-600">Sortierung<select className={control} value={sort} onChange={e=>changed(setSort)(e.target.value)}><option value="oldest">Älteste Annahme zuerst</option><option value="newest">Neueste Annahme zuerst</option><option value="age">Auftragsalter absteigend</option><option value="returnDuration">Dauer bis Fertigmeldung absteigend</option><option value="duration">Dauer bis Ausgabe absteigend</option></select></label>
       </div>
-      {!valid&&<p role="alert" className="mt-2 text-red-700 text-sm">Bitte einen gültigen Datumsbereich auswählen.</p>}
+      {!valid&&<p role="alert" className="mt-2 text-red-700 text-sm">Bitte einen gültigen Datumsbereich ab dem 18.12.2026 auswählen.</p>}
     </div>
     <div ref={detailAnchor} className="scroll-mt-4">{shown&&<OrderDetail key={rowKey(shown)} client={client} order={shown} refresh={refresh} onClose={()=>setSelected(null)}/>}</div>
     {valid&&<div className={panel}>
