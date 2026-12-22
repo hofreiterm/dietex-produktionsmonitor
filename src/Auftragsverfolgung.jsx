@@ -33,6 +33,12 @@ const centralLabel=s=>s==="Wiener Neustadt"?"Wiener Neustadt · Automax": ["Bekl
 const rowKey=r=>[r.filiale,r.auftrag,r.auftragstag].join("|");
 const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden,teile_zentralgescannt,status_detail";
 
+function ProcessFilter({label,value,onChange,scan=false,unknown=false}) {
+  const options=[["","Alle"],["mindestens",scan?"Mindestens ein Teil gescannt":"Mindestens ein Teil abgeholt"],["kein",scan?"Kein Scan belegt":"Nicht abgeholt"],["teil","Teilweise"],["voll","Vollständig"],["offen","Noch nicht vollständig"]];
+  if(scan)options.push(["nicht_vorgesehen","Nicht vorgesehen"]);
+  if(unknown)options.push(["unbekannt","Keine Fertigmeldungen vorhanden"]);
+  return <label className="grid gap-1 text-xs font-bold text-slate-600">{label}<select className={control} value={value} onChange={e=>onChange(e.target.value)}>{options.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>;
+}
 function Step({label,value,description,done=false}) {
   return <div className={"relative min-w-0 flex-1 rounded-xl border p-3 "+(done?"border-emerald-200 bg-emerald-50":"border-slate-200 bg-slate-50")}>
     <div className="flex items-center gap-2 text-xs font-bold text-slate-600">{done?<CheckCircle2 size={16} className="shrink-0 text-emerald-600"/>:<Clock3 size={16} className="shrink-0 text-slate-400"/>}{label}</div>
@@ -103,12 +109,13 @@ export default function Auftragsverfolgung({client}) {
   const recentStart=shift(today,-30)<TRACKING_START?TRACKING_START:shift(today,-30);
   const [from,setFrom]=useState(recentStart),[to,setTo]=useState(today);
   const [branch,setBranch]=useState(""),[status,setStatus]=useState(""),[kind,setKind]=useState("auftrag");
+  const [central,setCentral]=useState(""),[returned,setReturned]=useState(""),[issued,setIssued]=useState("");
   const [needle,setNeedle]=useState(""),[query,setQuery]=useState("");
   const [sort,setSort]=useState("oldest"),[page,setPage]=useState(0),[refresh,setRefresh]=useState(0);
   const [branches,setBranches]=useState([]),[data,setData]=useState(null),[error,setError]=useState(false),[selected,setSelected]=useState(null);
   const detailAnchor=useRef(null);
   const limit=50,valid=(!from||from>=TRACKING_START)&&(!to||to>=TRACKING_START)&&(!from||!to||from<=to);
-  const key=JSON.stringify([from,to,branch,status,kind,query,sort,page]);
+  const key=JSON.stringify([from,to,branch,status,kind,query,sort,page,central,returned,issued]);
   const current=data?.key===key?data:null;
   useEffect(()=>{let active=true;client.from("warenverfolgung_filialen").select("filiale,name").order("name").then(({data,error})=>{if(active&&!error)setBranches(data||[])});return()=>{active=false}},[client,refresh]);
   useEffect(()=>{
@@ -122,6 +129,11 @@ export default function Auftragsverfolgung({client}) {
         if(to)q=q.lte("auftragstag",to);
         if(branch)q=q.eq("filiale",branch);
         if(status)q=q.eq("status_detail",status);
+        for(const [column,value] of [["zentral_filter",central],["rueck_filter",returned],["ausgabe_filter",issued]]) {
+          if(value==="mindestens")q=q.in(column,["teil","voll"]);
+          else if(value==="offen")q=q.in(column,["kein","teil"]);
+          else if(value)q=q.eq(column,value);
+        }
         if(query)q=q.ilike(kind==="auftrag"?"auftrag":"suchtext","%"+query+"%");
         if(sort==="returnDuration")q=q.order("rueck_stunden",{ascending:false,nullsFirst:false});
         else if(sort==="duration")q=q.order("ausgabe_stunden",{ascending:false,nullsFirst:false});
@@ -155,6 +167,16 @@ export default function Auftragsverfolgung({client}) {
         <label className="grid gap-1 text-xs font-bold text-slate-600">Bis<input type="date" min={TRACKING_START} className={control} value={to} onChange={e=>changed(setTo)(e.target.value)}/></label>
         <button type="button" className={button} onClick={()=>{setFrom(TRACKING_START);setTo("");setPage(0);setSelected(null)}}>Alle seit Stichtag</button>
         <button type="button" className={button} onClick={()=>{setFrom(recentStart);setTo(today);setPage(0);setSelected(null)}}>Letzte 30 Tage</button>
+      </div>
+      <div className="mt-4 border-t border-slate-200 pt-3">
+        <h3 className="mb-2 text-sm font-bold text-slate-800">Bearbeitungsstatus (kombinierbar)</h3>
+        <div className="flex flex-wrap items-end gap-3">
+          <ProcessFilter label="Zentrale gescannt" value={central} onChange={changed(setCentral)} scan/>
+          <ProcessFilter label="Rückkehr / Fertigmeldung gescannt" value={returned} onChange={changed(setReturned)} scan unknown/>
+          <ProcessFilter label="Kundenausgabe" value={issued} onChange={changed(setIssued)}/>
+          <button type="button" className={button} onClick={()=>{setCentral("");setReturned("");setIssued("");setStatus("");setPage(0);setSelected(null)}}>Statusfilter zurücksetzen</button>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">Filter beziehen sich auf aktive Teile eines Auftrags. Kein Scan belegt bedeutet nicht zwingend, dass die Ware noch nicht bearbeitet wurde. Pottendorf: Zentrale und Rückkehr nicht vorgesehen.</p>
       </div>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <form className="flex min-w-[240px] flex-1 flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();changed(setQuery)(needle.trim().replace(/[%_*]/g,""));}}>
