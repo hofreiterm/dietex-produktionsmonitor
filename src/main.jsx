@@ -4772,6 +4772,10 @@ const tourColumns = Object.entries(
   };
 
   const createPersonnelOverviewCanvas = async (shiftKey) => {
+    const plans = {
+      waescherei: planForDepartment("waescherei", shiftKey),
+      putzerei: planForDepartment("putzerei", shiftKey),
+    };
     const canvasWidth = 2400;
     const headerHeight = 400;
     const floorHeight = Math.round(canvasWidth * 2274 / 4638);
@@ -4826,7 +4830,7 @@ const tourColumns = Object.entries(
     resolvePersonnelFloorPlanZones().forEach((zone) => {
       const section = sectionsForDepartment(zone.department).find((entry) => entry.name === zone.section);
       if (!section) return;
-      const assigned = planForDepartment(zone.department, shiftKey)[section.name] || [];
+      const assigned = plans[zone.department][section.name] || [];
       const target = sectionTargetForDepartment(section, zone.department, shiftKey);
       const border = section.priority === "must" && assigned.length < 1
         ? "#dc2626"
@@ -4912,10 +4916,6 @@ const tourColumns = Object.entries(
       visibleLines.forEach((line, index) => context.fillText(line, left + padding, top + padding + 22 + index * lineHeight));
     });
 
-    const plans = {
-      waescherei: rawPlanForDepartment("waescherei", shiftKey),
-      putzerei: rawPlanForDepartment("putzerei", shiftKey),
-    };
     const start12Names = personalPlan[getPersonalKey(personalDate, "07-12", "waescherei")]?.start12 || [];
     const assignedNames = new Set(["waescherei", "putzerei"].flatMap((department) => [
       ...sectionsForDepartment(department).flatMap((section) => plans[department][section.name] || []),
@@ -4996,6 +4996,10 @@ const tourColumns = Object.entries(
   };
 
   const sharePersonnelOverviewPdf = async () => {
+    if (leaveAccess.state === "loading" || (useLeaveInPlanning && selectedLeave.state !== "ready")) {
+      window.alert("Die Urlaubsliste konnte für diesen Tag noch nicht geladen werden. Bitte erneut versuchen.");
+      return;
+    }
     let pdf = null;
     for (let index = 0; index < PERSONNEL_SHIFTS.length; index += 1) {
       const shift = PERSONNEL_SHIFTS[index];
