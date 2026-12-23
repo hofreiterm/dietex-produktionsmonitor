@@ -2924,6 +2924,12 @@ const tourColumns = Object.entries(
   };
   const formatWeeklyDayOverage = ({ name, limit, total }) =>
     `${name}: ${total} Arbeitstage in dieser Kalenderwoche (maximal ${limit}).`;
+  const confirmPersonnelWorkplaceMove = (employee) => {
+    const overage = getEmployeeWeeklyDayOverage(employee);
+    return !overage || window.confirm(
+      `Wochenlimit wird überschritten!\n\n${formatWeeklyDayOverage(overage)}\n\nTrotzdem einteilen?`
+    );
+  };
   const isPersonnelOverviewStatusVisible = (zoneKey, shift = personalShift) => {
     if (zoneKey === "end15") return shift !== "07-12";
     if (zoneKey === "end18") return shift === "15-schluss";
@@ -2949,7 +2955,8 @@ const tourColumns = Object.entries(
   };
 
   const setEmployeeToSection = (
-    employeeName, sectionName, targetShift = personalShift, department = personalDepartment, sourceDepartment = department
+    employeeName, sectionName, targetShift = personalShift, department = personalDepartment, sourceDepartment = department,
+    { workplaceConfirmed = false } = {}
   ) => {
     const departmentEmployees = personnelEmployeesByDept[department] || PERSONNEL_DEPARTMENTS[department]?.employees || [];
     const counterpartDepartment = department === "putzerei" ? "waescherei" : "putzerei";
@@ -2962,10 +2969,7 @@ const tourColumns = Object.entries(
     const destinationSection = sectionsForDepartment(department).find((section) => section.name === sectionName);
     const isWorkplace = Boolean(destinationSection);
 
-    const overage = isWorkplace ? getEmployeeWeeklyDayOverage(employee) : null;
-    if (overage && !window.confirm(
-      `Wochenlimit wird überschritten!\n\n${formatWeeklyDayOverage(overage)}\n\nTrotzdem einteilen?`
-    )) return false;
+    if (isWorkplace && !workplaceConfirmed && !confirmPersonnelWorkplaceMove(employee)) return false;
     if (sectionName === "start12" && department !== "waescherei") return false;
 
     if (sourceDepartment !== department) {
@@ -3074,9 +3078,28 @@ const tourColumns = Object.entries(
   const movePersonnelEmployeeManually = async (
     employeeName, sectionName, targetShift = personalShift, department = personalDepartment, sourceDepartment = department
   ) => {
-    if (!MANUAL_LEAVE_STATUSES.has(sectionName)) {
-      return setEmployeeToSection(employeeName, sectionName, targetShift, department, sourceDepartment);
+    const move = (options) => setEmployeeToSection(employeeName, sectionName, targetShift, department, sourceDepartment, options);
+    const assigningLeave = MANUAL_LEAVE_STATUSES.has(sectionName);
+    const assigningWorkplace = sectionsForDepartment(department).some((section) => section.name === sectionName);
+    if (!assigningLeave && !assigningWorkplace) return move();
+    if (assigningWorkplace && (leaveAccess.state === "loading" || (useLeaveInPlanning && selectedLeave.state !== "ready"))) {
+      window.alert("Die Urlaubsliste konnte für diesen Tag noch nicht geladen werden. Bitte erneut versuchen.");
+      return false;
     }
+
+    const employee = employeesForDepartment(sourceDepartment, targetShift).find((entry) => entry.name === employeeName);
+    const homeDepartment = employee?.borrowedFrom || sourceDepartment;
+    const otherDepartment = homeDepartment === "waescherei" ? "putzerei" : "waescherei";
+    const hasNamesake = (personnelEmployeesByDept[otherDepartment] || []).some((entry) => entry.name === employeeName);
+    const dayPlanKeys = (hasNamesake ? [homeDepartment] : [homeDepartment, otherDepartment])
+      .flatMap((dept) => PERSONNEL_SHIFTS.map((shift) => getPersonalKey(personalDate, shift.key, dept)));
+    const calendarStatus = leaveStatusByEmployee.get(leaveIdentity(homeDepartment, employeeName));
+    const clearingCalendar = assigningWorkplace && MANUAL_LEAVE_STATUSES.has(calendarStatus);
+    const clearingPlan = assigningWorkplace && dayPlanKeys.some((key) => [...MANUAL_LEAVE_STATUSES]
+      .some((status) => (personalPlan[key]?.[status] || []).includes(employeeName)));
+    const writeKey = JSON.stringify([personalDate, homeDepartment, employeeName]);
+    if (manualLeaveWrites.current.has(writeKey)) return false;
+    if (!assigningLeave && !clearingCalendar && !clearingPlan) return move();
 
     if (leaveAccess.state !== "allowed") {
       window.alert(leaveAccess.state === "loading"
@@ -3084,17 +3107,43 @@ const tourColumns = Object.entries(
         : "Für Urlaub, ZA oder Krankenstand bitte mit einem für die Urlaubsliste freigegebenen Konto anmelden.");
       return false;
     }
-    const employee = employeesForDepartment(sourceDepartment, targetShift).find((entry) => entry.name === employeeName);
     if (!employee) {
       window.alert("Die Stammabteilung konnte nicht ermittelt werden. Bitte die Einteilung neu laden.");
       return false;
     }
 
-    const homeDepartment = employee.borrowedFrom || sourceDepartment;
-    const writeKey = JSON.stringify([personalDate, homeDepartment, employeeName]);
-    if (manualLeaveWrites.current.has(writeKey)) return false;
+    if (assigningWorkplace && !confirmPersonnelWorkplaceMove(employee)) return false;
     manualLeaveWrites.current.add(writeKey);
     try {
+      if (!assigningLeave) {
+        if (clearingCalendar) {
+          const { data, error } = await supabase.from("personnel_leave_days").delete()
+            .eq("day", personalDate).eq("department", homeDepartment).eq("employee_name", employeeName)
+            .eq("status", calendarStatus).select("day").maybeSingle();
+          if (error || !data) {
+            setLeaveRevision((revision) => revision + 1);
+            throw error || new Error("Absence entry changed");
+          }
+          setLeaveRevision((revision) => revision + 1);
+        }
+
+        if (!move({ workplaceConfirmed: true })) return false;
+        // The absence covers the whole day, but the new workplace is only for the selected shift.
+        setPersonalPlan((prev) => {
+          const next = { ...prev };
+          dayPlanKeys.forEach((key) => {
+            if (!prev[key]) return;
+            const plan = { ...prev[key] };
+            MANUAL_LEAVE_STATUSES.forEach((status) => {
+              if (plan[status]?.includes(employeeName)) plan[status] = plan[status].filter((name) => name !== employeeName);
+            });
+            next[key] = plan;
+          });
+          return next;
+        });
+        return true;
+      }
+
       const { error } = await supabase.from("personnel_leave_days").upsert({
         day: personalDate,
         department: homeDepartment,
@@ -3109,7 +3158,9 @@ const tourColumns = Object.entries(
       setLeaveRevision((revision) => revision + 1);
       return moved;
     } catch {
-      window.alert("Der Eintrag konnte nicht in der Urlaubsliste gespeichert werden. Die Einteilung wurde nicht geändert.");
+      window.alert(assigningLeave
+        ? "Der Eintrag konnte nicht in der Urlaubsliste gespeichert werden. Die Einteilung wurde nicht geändert."
+        : "Die Abwesenheit konnte nicht aus der Urlaubsliste entfernt werden. Die Einteilung wurde nicht geändert.");
       return false;
     } finally {
       manualLeaveWrites.current.delete(writeKey);
@@ -3585,6 +3636,7 @@ const tourColumns = Object.entries(
 
   const reorderEmployeeInSection = (draggedEmployee, targetName, department, sectionName) => {
     if (!draggedEmployee?.name || draggedEmployee.department !== department || draggedEmployee.name === targetName) return false;
+    if (MANUAL_LEAVE_STATUSES.has(draggedEmployee.status)) return false;
     const key = getPersonalKey(personalDate, personalShift, department);
     const names = personalPlan[key]?.[sectionName] || [];
     if (!names.includes(draggedEmployee.name) || !names.includes(targetName)) return false;
@@ -5341,7 +5393,7 @@ const tourColumns = Object.entries(
                         type="button"
                         key={`${zone.key}-${name}`}
                         draggable
-                        onDragStart={() => setOverviewDragEmployee({ name, department: departmentForName(name, zone.key) })}
+                        onDragStart={() => setOverviewDragEmployee({ name, department: departmentForName(name, zone.key), status: zone.key })}
                         onDragEnd={() => setOverviewDragEmployee(null)}
                         onClick={() => selectPersonnelEmployee(name, departmentForName(name, zone.key))}
                         className="cursor-grab rounded-sm border border-black/30 bg-[#FFFF00] px-1.5 py-0.5 text-left text-black shadow-sm hover:ring-2 hover:ring-blue-500 active:cursor-grabbing"
@@ -5526,7 +5578,7 @@ const tourColumns = Object.entries(
             onClick={() => assignSelectedPersonnelEmployee(section.name)}
             onDragOver={(event) => event.preventDefault()}
             onDrop={() => {
-              if (dragEmployee) setEmployeeToSection(dragEmployee, section.name);
+              if (dragEmployee) movePersonnelEmployeeManually(dragEmployee, section.name);
               setDragEmployee(null);
             }}
             className={`min-h-28 rounded-xl border-2 p-3 transition ${getSectionColor(section)} ${selectedPersonnelEmployee ? "cursor-pointer ring-2 ring-blue-300" : ""}`}
@@ -5667,7 +5719,7 @@ const tourColumns = Object.entries(
                   onClick={() => assignSelectedPersonnelEmployee(section.name)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => {
-                    if (dragEmployee) setEmployeeToSection(dragEmployee, section.name);
+                    if (dragEmployee) movePersonnelEmployeeManually(dragEmployee, section.name);
                     setDragEmployee(null);
                   }}
                   className={`min-h-28 rounded-xl border-2 p-3 transition ${getSectionColor(section)} ${selectedPersonnelEmployee ? "cursor-pointer ring-2 ring-blue-300 hover:ring-blue-500" : ""}`}
@@ -5791,7 +5843,7 @@ const tourColumns = Object.entries(
                   transform: "translate(-50%, -50%)",
                 }}
                 onDragOver={(e) => e.preventDefault()}
-                onDrop={() => dragEmployee && setEmployeeToSection(dragEmployee, sectionName)}
+                onDrop={() => dragEmployee && movePersonnelEmployeeManually(dragEmployee, sectionName)}
               >
                 <div className="mb-1 truncate text-[9px] font-black text-blue-900">{sectionName}</div>
                 <div className="flex flex-wrap gap-1">
@@ -5823,7 +5875,7 @@ const tourColumns = Object.entries(
                   key={section.id}
                   onClick={() => assignSelectedPersonnelEmployee(section.name)}
                   onDragOver={(event) => event.preventDefault()}
-                  onDrop={() => dragEmployee && setEmployeeToSection(dragEmployee, section.name)}
+                  onDrop={() => dragEmployee && movePersonnelEmployeeManually(dragEmployee, section.name)}
                   className={`min-h-20 rounded-xl border-2 p-2 ${getSectionColor(section)}`}
                 >
                   <div className="mb-2 flex items-center justify-between gap-2">
@@ -7501,7 +7553,7 @@ const tourColumns = Object.entries(
                             <div
                               key={section.name}
                               onDragOver={(e) => e.preventDefault()}
-                              onDrop={() => dragEmployee && setEmployeeToSection(dragEmployee, section.name)}
+                              onDrop={() => dragEmployee && movePersonnelEmployeeManually(dragEmployee, section.name)}
                               className={`rounded-xl border p-1 ${getSectionColor(section)}`}
                             >
                               <div className="mb-1 flex items-start justify-between gap-1">
