@@ -34,7 +34,7 @@ const rowKey=r=>[r.filiale,r.auftrag,r.auftragstag].join("|");
 const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden,teile_zentralgescannt,status_detail";
 
 function ProcessFilter({label,value,onChange,scan=false,unknown=false}) {
-  const options=[["","Alle"],["mindestens",scan?"Mindestens ein Teil gescannt":"Mindestens ein Teil abgeholt"],["kein",scan?"Kein Scan belegt":"Nicht abgeholt"],["teil","Teilweise"],["voll","Vollständig"],["offen","Noch nicht vollständig"]];
+  const options=[["","Alle"],["mindestens",scan?"Mindestens ein Teil gescannt":"Mindestens ein Teil ausgegeben"],["kein",scan?"Kein Scan belegt":"Keine Ausgabe belegt"],["teil","Teilweise"],["voll","Vollständig"],["offen","Noch nicht vollständig"]];
   if(scan)options.push(["nicht_vorgesehen","Nicht vorgesehen"]);
   if(unknown)options.push(["unbekannt","Keine Fertigmeldungen vorhanden"]);
   return <label className="grid gap-1 text-xs font-bold text-slate-600">{label}<select className={control} value={value} onChange={e=>onChange(e.target.value)}>{options.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>;
@@ -168,16 +168,6 @@ export default function Auftragsverfolgung({client}) {
         <button type="button" className={button} onClick={()=>{setFrom(TRACKING_START);setTo("");setPage(0);setSelected(null)}}>Alle seit Stichtag</button>
         <button type="button" className={button} onClick={()=>{setFrom(recentStart);setTo(today);setPage(0);setSelected(null)}}>Letzte 30 Tage</button>
       </div>
-      <div className="mt-4 border-t border-slate-200 pt-3">
-        <h3 className="mb-2 text-sm font-bold text-slate-800">Bearbeitungsstatus (kombinierbar)</h3>
-        <div className="flex flex-wrap items-end gap-3">
-          <ProcessFilter label="Zentrale gescannt" value={central} onChange={changed(setCentral)} scan/>
-          <ProcessFilter label="Rückkehr / Fertigmeldung gescannt" value={returned} onChange={changed(setReturned)} scan unknown/>
-          <ProcessFilter label="Kundenausgabe" value={issued} onChange={changed(setIssued)}/>
-          <button type="button" className={button} onClick={()=>{setCentral("");setReturned("");setIssued("");setStatus("");setPage(0);setSelected(null)}}>Statusfilter zurücksetzen</button>
-        </div>
-        <p className="mt-2 text-xs text-slate-500">Filter beziehen sich auf aktive Teile eines Auftrags. Kein Scan belegt bedeutet nicht zwingend, dass die Ware noch nicht bearbeitet wurde. Pottendorf: Zentrale und Rückkehr nicht vorgesehen.</p>
-      </div>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <form className="flex min-w-[240px] flex-1 flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();changed(setQuery)(needle.trim().replace(/[%_*]/g,""));}}>
           <label className="grid gap-1 text-xs font-bold text-slate-600">Suche nach<select className={control} value={kind} onChange={e=>{changed(setKind)(e.target.value);setQuery("")}}><option value="auftrag">Auftragsnummer</option><option value="suchtext">Teile-ID / Artikel</option></select></label>
@@ -191,6 +181,16 @@ export default function Auftragsverfolgung({client}) {
     <div ref={detailAnchor} className="scroll-mt-4">{shown&&<OrderDetail key={rowKey(shown)} client={client} order={shown} refresh={refresh} onClose={()=>setSelected(null)}/>}</div>
     {valid&&<div className={panel}>
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3"><h2 className="text-lg font-black">{current?fmt(current.count)+" Aufträge":"Aufträge"}</h2><div className="flex items-center gap-2"><span className="text-xs text-slate-600">Seite {page+1} / {Math.max(1,Math.ceil((current?.count||0)/limit))}</span><button type="button" className={button} disabled={page===0} onClick={()=>{setPage(p=>p-1);setSelected(null)}}>Zurück</button><button type="button" className={button} disabled={!current||(page+1)*limit>=current.count} onClick={()=>{setPage(p=>p+1);setSelected(null)}}>Weiter</button></div></div>
+      <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <h3 className="mb-2 text-sm font-bold text-slate-800">Stationen filtern</h3>
+        <div className="flex flex-wrap items-end gap-3">
+          <ProcessFilter label="Zentrale gescannt" value={central} onChange={changed(setCentral)} scan/>
+          <ProcessFilter label="Rückkehr gescannt" value={returned} onChange={changed(setReturned)} scan unknown/>
+          <ProcessFilter label="Teile ausgegeben" value={issued} onChange={changed(setIssued)}/>
+          <button type="button" className={button} onClick={()=>{setCentral("");setReturned("");setIssued("");setStatus("");setPage(0);setSelected(null)}}>Statusfilter zurücksetzen</button>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">Die Filter beziehen sich auf aktive Teile. Für Pottendorf ist nur die Kundenausgabe vorgesehen.</p>
+      </div>
       {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">Aufträge konnten nicht aktualisiert werden. {current?"Letzter erfolgreicher Stand: "+current.updated.toLocaleTimeString("de-AT"):"Bitte erneut versuchen."}</p>}
       {!current&&!error?<p className="p-3 text-sm text-slate-500">Aufträge werden geladen …</p>:current&&!current.rows.length?<p className="p-3 text-sm text-slate-500">Keine Aufträge zu diesen Filtern.</p>:current&&<div className="overflow-x-auto"><table className="w-full text-left text-sm whitespace-nowrap">
         <thead className="bg-slate-100 text-slate-600"><tr>{["Ampel","Auftrag","Filiale","Annahme","Zentrale gescannt","Rückkehr gescannt","Teile ausgegeben","Dauer / Alter","Datenstand",""].map((x,i)=><th key={i} className="p-3">{x}</th>)}</tr></thead>
