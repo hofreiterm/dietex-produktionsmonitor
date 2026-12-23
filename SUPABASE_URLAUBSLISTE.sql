@@ -12,6 +12,9 @@ create table if not exists public.personnel_leave_days (
   primary key (day, department, employee_name)
 );
 
+alter table public.personnel_leave_days
+  add column if not exists assigned_by_planning boolean not null default false;
+
 alter table public.personnel_leave_editors enable row level security;
 alter table public.personnel_leave_days enable row level security;
 revoke all on public.personnel_leave_editors, public.personnel_leave_days from public, anon, authenticated;

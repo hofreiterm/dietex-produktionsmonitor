@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { ClipboardPaste, Copy, FileText, FileUp, Maximize, Minimize, Trash2 } from "lucide-react";
 import PersonnelLeaveReport, { previousLeaveWeek } from "./PersonnelLeaveReport.jsx";
 import {
-  austrianHoliday, LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveDaysBetween,
+  austrianHoliday, LEAVE_CALENDAR_TYPES, LEAVE_DEPARTMENTS, leaveCalendarStatus, leaveCalendarValues, leaveDaysBetween,
   leaveIdentity, leaveMonthDays, readLeaveWorkbook,
 } from "./personnel-leave.js";
 
@@ -78,7 +78,7 @@ export function useLeaveRows(client, userId, from, to, revision, autoRefresh = t
       const rows = [];
       try {
         for (let offset = 0; active; offset += 500) {
-          const { data, error } = await client.from(table).select("day,department,employee_name,status")
+          const { data, error } = await client.from(table).select("day,department,employee_name,status,assigned_by_planning")
             .gte("day", from).lte("day", to).order("day").order("department").order("employee_name")
             .range(offset, offset + 499);
           if (error) throw error;
@@ -213,7 +213,7 @@ export default function PersonnelLeave({
       employees.set(id, { department: row.department, employee_name: row.employee_name });
       if (row.day) {
         if (!statuses.has(id)) statuses.set(id, new Map());
-        statuses.get(id).set(row.day, row.status);
+        statuses.get(id).set(row.day, leaveCalendarStatus(row));
       }
     }
     return { employees, statuses };
@@ -349,7 +349,7 @@ export default function PersonnelLeave({
     try {
       const { error } = status
         ? await client.from(table).upsert(range.map((day) => ({
-          department: edit.department, employee_name: edit.employee_name, day, status,
+          department: edit.department, employee_name: edit.employee_name, day, ...leaveCalendarValues(status),
         })), { onConflict: "day,department,employee_name" })
         : await client.from(table).delete().eq("department", edit.department).eq("employee_name", edit.employee_name)
           .in("day", range);
@@ -398,7 +398,7 @@ export default function PersonnelLeave({
     }
     const destination = calendarDays.slice(start, end + 1);
     const entries = destination.flatMap(({ day }, index) => copiedDays[index]
-      ? [{ day, status: copiedDays[index], department: edit.department, employee_name: edit.employee_name }] : []);
+      ? [{ day, ...leaveCalendarValues(copiedDays[index]), department: edit.department, employee_name: edit.employee_name }] : []);
     setBusy(true);
     try {
       const { data: occupied, error: checkError } = await client.from(table).select("day")
@@ -570,7 +570,7 @@ export default function PersonnelLeave({
       {reportRange && <PersonnelLeaveReport range={reportRange} data={reportData} directory={directory}
         onChangeRange={loadReportRange} onClose={() => setReportRange(null)} />}
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        {Object.entries(LEAVE_TYPES).map(([key, type]) => (
+        {Object.entries(LEAVE_CALENDAR_TYPES).map(([key, type]) => (
           <span className={`rounded px-2 py-1 font-bold ${type.classes}`} key={key}>{type.short} · {type.label}</span>
         ))}
         <span className="rounded bg-yellow-300 px-2 py-1 font-bold text-yellow-950">Feiertag</span>
@@ -585,7 +585,7 @@ export default function PersonnelLeave({
           <label className="grid gap-1 text-xs">Bis<input className={control} disabled={busy || nonContiguous} required type="date" value={nonContiguous ? "" : edit.to} onChange={(e) => setEdit({ ...edit, dates: null, to: e.target.value })} /></label>
           <label className="grid gap-1 text-xs">Status<select aria-label="Status" className={control} value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })}>
             <option value="">Kein Eintrag</option>
-            {Object.entries(LEAVE_TYPES).map(([key, type]) => <option value={key} key={key}>{type.label}</option>)}
+            {Object.entries(LEAVE_CALENDAR_TYPES).map(([key, type]) => <option value={key} key={key}>{type.label}</option>)}
           </select></label>
           <button type="button" className={`inline-flex items-center gap-1.5 disabled:opacity-50 ${control}`}
             onClick={copyDays} disabled={busy || data.state !== "ready"} aria-keyshortcuts="Control+C Meta+C">
@@ -694,7 +694,7 @@ export default function PersonnelLeave({
                       {renderStart > 0 && <td aria-hidden="true" className={`p-0 ${rowDivider}`} />}
                       {days.map(({ day, holiday, weekend, divider }) => {
                         const status = grid.statuses.get(id)?.get(day);
-                        const type = LEAVE_TYPES[status];
+                        const type = LEAVE_CALENDAR_TYPES[status];
                         const selected = (edit?.id === id && selectedDates.has(day))
                           || (dragRange?.id === id && day >= dragRange.from && day <= dragRange.to);
                         const labelText = `${row.employee_name} · ${day} · ${type?.label || holiday || "Kein Eintrag"}`;
