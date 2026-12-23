@@ -8,6 +8,23 @@ export const LEAVE_TYPES = {
   angefragt: { label: "Gewünschter Urlaub", short: "W", classes: "bg-purple-700 text-white" },
 };
 
+const assignedCalendarStatuses = { urlaub: "urlaub_eingeteilt", za: "za_eingeteilt" };
+
+export const LEAVE_CALENDAR_TYPES = {
+  ...LEAVE_TYPES,
+  urlaub_eingeteilt: { label: "Urlaub eingeteilt", short: "U+", classes: "bg-pink-300 text-slate-950" },
+  za_eingeteilt: { label: "ZA eingeteilt", short: "ZA+", classes: "bg-green-300 text-slate-950" },
+};
+
+export function leaveCalendarStatus({ status, assigned_by_planning }) {
+  return assigned_by_planning ? assignedCalendarStatuses[status] || status : status;
+}
+
+export function leaveCalendarValues(value) {
+  const assignedStatus = Object.keys(assignedCalendarStatuses).find((status) => assignedCalendarStatuses[status] === value);
+  return { status: assignedStatus || value, assigned_by_planning: Boolean(assignedStatus) };
+}
+
 export const LEAVE_DEPARTMENTS = { waescherei: "Wäscherei", putzerei: "Putzerei" };
 export const leaveIdentity = (department, name) => JSON.stringify([department, name]);
 const dayMillis = 86400000;

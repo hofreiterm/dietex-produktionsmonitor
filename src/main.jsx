@@ -3100,6 +3100,7 @@ const tourColumns = Object.entries(
         department: homeDepartment,
         employee_name: employeeName,
         status: sectionName,
+        assigned_by_planning: sectionName === "urlaub" || sectionName === "za",
       }, { onConflict: "day,department,employee_name" });
       if (error) throw error;
 
