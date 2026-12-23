@@ -83,8 +83,8 @@ CREATE OR REPLACE VIEW public.warenverfolgung_auftraege WITH (security_invoker =
             WHEN filiale = '823'::text THEN 'ausgabe_offen'::text
             WHEN teile_rueckbelegt = teile_aktiv THEN 'gruen'::text
             WHEN NOT ruecklieferung_noetig THEN 'eigenproduktion'::text
-            WHEN alter_stunden >= 168::numeric THEN 'rot'::text
-            WHEN alter_stunden >= 96::numeric THEN 'orange'::text
+            WHEN alter_stunden >= 192::numeric THEN 'rot'::text
+            WHEN alter_stunden >= 144::numeric THEN 'orange'::text
             ELSE 'offen'::text
         END AS ampel,
     auftragstag < ((now() AT TIME ZONE 'Europe/Vienna'::text)::date - 30) AS altdaten,
