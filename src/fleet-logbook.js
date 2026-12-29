@@ -17,13 +17,13 @@ export function tripPayload(draft,driver,month,vehicles){
   if(!driver)throw Error("Bitte Fahrer auswählen.");
   if(!daysOfMonth(month).includes(draft.trip_date))throw Error("Das Datum muss im ausgewählten Monat liegen.");
   const vehicle=vehicles.find(v=>v.id===draft.vehicle_id);
-  if(!vehicle||(!draft.id&&vehicle.archived_at))throw Error("Bitte ein Fahrzeug auswählen.");
+  if(draft.vehicle_id&&(!vehicle||(!draft.id&&vehicle.archived_at)))throw Error("Bitte ein Fahrzeug auswählen.");
   const route=String(draft.route||"").trim(),notes=String(draft.notes||"").trim();
   if(!route||route.length>250)throw Error("Bitte Tour oder Fahrtzweck (max. 250 Zeichen) eingeben.");
   if(notes.length>500)throw Error("Bemerkung: maximal 500 Zeichen.");
   const ks=km(draft.km_start),ke=km(draft.km_end);
   if(ks!=null&&ke!=null&&ke<ks)throw Error("Kilometerstand Ende darf nicht kleiner als Start sein.");
-  return {driver_id:driver,trip_date:draft.trip_date,vehicle_id:vehicle.id,vehicle_label:draft.id&&draft.vehicle_id===draft.original_vehicle_id?draft.vehicle_label:vehicle.registration_plate,route,start_time:time(draft.start_time),end_time:time(draft.end_time),km_start:ks,km_end:ke,notes:notes||null};
+  return {driver_id:driver,trip_date:draft.trip_date,vehicle_id:vehicle?.id??null,vehicle_label:vehicle?(draft.id&&draft.vehicle_id===draft.original_vehicle_id?draft.vehicle_label:vehicle.registration_plate):null,route,start_time:time(draft.start_time),end_time:time(draft.end_time),km_start:ks,km_end:ke,notes:notes||null};
 }
 export function printRows(month,rows,blank=false){
   if(blank)return daysOfMonth(month).map(trip_date=>({trip_date}));

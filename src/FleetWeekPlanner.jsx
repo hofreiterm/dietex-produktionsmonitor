@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {CalendarDays,ChevronLeft,ChevronRight,Copy,Download,MessageCircle,Plus,RefreshCw,Save,X} from "lucide-react";
-import {DRIVER_FIELDS,TOUR_FIELDS,VEHICLE_FIELDS,createFleetSuggestion,tourLabel,reconcileFleetLeave,copyFleetWeekPlan,isAbsenceOrFree,selectFleetTour,selectFleetVehicle,fleetManualText,fleetCellTourIds,fleetDayUsage,fleetAssignmentConflicts,formatPlannedStart,licenseMeetsRequirement,fleetLeaveStatus,fleetLeaveChanges,projectFleetLeaves,fleetStartLabel,outstandingFleetTours} from "./fleet-planning.js";
+import {DRIVER_FIELDS,TOUR_FIELDS,VEHICLE_FIELDS,createFleetSuggestion,tourLabel,reconcileFleetLeave,copyFleetWeekPlan,isAbsenceOrFree,selectFleetTour,selectFleetVehicle,fleetManualText,fleetCellTourIds,fleetDayUsage,fleetAssignmentConflicts,formatPlannedStart,licenseMeetsRequirement,fleetLeaveStatus,fleetLeaveChanges,projectFleetLeaves,fleetSuggestionLeaves,fleetStartLabel,outstandingFleetTours} from "./fleet-planning.js";
 import {austrianHoliday} from "./personnel-leave.js";
 import {jsPDF} from "jspdf";
 import {WEEKDAYS,monday,shiftDate,formatDate,weekTitle,emptyPlan,emptyColumn,validatePlan,blocks,FLEET_EXCEL_COLORS,fleetHeaderFill,fleetCellFill,assignmentText,hasUnresolvedVehicle} from "./fleet-week.js";
@@ -194,14 +194,18 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
       mark(doc=>reconcileFleetLeave({document:{...doc,columns:[...doc.columns,emptyColumn(driver)]},drivers:[...drivers,driver],leaves,week}).document);setAddDriver(false);setSelectDriver("");setNewName("");
     }catch{setMessage({error:true,text:"Verbindung unterbrochen."});}finally{finish();}
   }
-  function generateSuggestion(){
-    if(!canEdit||busy||!document)return;
+  async function generateSuggestion(){
+    if(!canEdit||!document||!start())return;
     try{
-      const result=createFleetSuggestion({document,drivers,tours,vehicles,leaves:projectedLeaves,week,holidays:WEEKDAYS.map((_,i)=>i).filter(i=>austrianHoliday(shiftDate(week,i)))});
+      const {data:latest,error}=await client.from("fleet_driver_leave_days").select("day,employee_name,status,assigned_by_planning").gte("day",week).lte("day",shiftDate(week,5));
+      if(error)throw error;
+      setLeaves(latest||[]);
+      const result=createFleetSuggestion({document,drivers,tours,vehicles,leaves:fleetSuggestionLeaves(latest||[],changes),week,holidays:WEEKDAYS.map((_,i)=>i).filter(i=>austrianHoliday(shiftDate(week,i)))});
       setEditingCell(null);setSuggestion(result);
-      if(result.assigned||result.absenceCount){setDocument(result.document);setDirty(true);}
+      if(result.assigned||result.absenceCount){setDocument(result.document);setDirty(true);
+        setTouched(prev=>new Set([...prev].filter(key=>{const [id,day]=key.split("|");const col=result.document.columns.find(c=>c.driver_id===id);const name=drivers.find(d=>d.id===id)?.display_label;return !latest?.some(l=>l.employee_name===name&&l.day===shiftDate(week,Number(day))&&fleetLeaveStatus(col?.days[Number(day)]?.text)===l.status); })));}
       setMessage({error:false,text:result.scheduled?result.assigned+" Touren vorgeschlagen, "+result.absenceCount+" Abwesenheiten übernommen. Bitte prüfen und speichern.":"Noch keine regelmäßigen Tourentage im Stammdatenblatt hinterlegt. Bitte zuerst die Touren konfigurieren."});
-    }catch{setMessage({error:true,text:"Vorschlag konnte nicht erstellt werden. Bitte Stammdaten prüfen."});}
+    }catch{setMessage({error:true,text:"Vorschlag konnte nicht erstellt werden. Bitte Stammdaten und Urlaubsliste prüfen."});}finally{finish();}
   }
   async function copyWeek(){
     if(!canEdit||busyRef.current)return;
@@ -220,10 +224,15 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
     try{
       const overwritten=changes.filter(c=>c.expected_status&&c.expected_status!==c.status);
       if(overwritten.length&&!window.confirm(overwritten.length+" bestehende Abwesenheit(en) in der Urlaubsliste ändern/entfernen?\n"+overwritten.map(c=>c.employee_name+" · "+formatDate(c.day)+": "+c.expected_status+" → "+(c.status||"entfernen")).join("\n")))return;
-      const next=reconcileFleetLeave({document:validatePlan(document),drivers,leaves:projectedLeaves,week}).document;
+      const {data:latest,error}=await client.from("fleet_driver_leave_days").select("day,employee_name,status,assigned_by_planning").gte("day",week).lte("day",shiftDate(week,5));
+      if(error)throw error;
+      const projectedNow=projectFleetLeaves(latest||[],changes);
+      const checked=reconcileFleetLeave({document:validatePlan(document),drivers,leaves:projectedNow,week});
+      if(checked.conflicts.length){setLeaves(latest||[]);setMessage({error:true,text:"Touren und Urlaubsliste widersprechen sich. Bitte KI-Vorschlag neu erstellen bzw. Konflikte klären."});return;}
+      const next=checked.document;
       const response=await client.rpc("fleet_save_week_with_leave",{p_week:week,p_document:next,p_expected:savedVersion,p_changes:changes.map(({employee_name,...c})=>c)});
       if(response.error||!response.data){setMessage({error:true,text:"Speichern nicht möglich. Die Woche wurde möglicherweise inzwischen geändert. Deine Eingaben bleiben erhalten."});return;}
-      setEditingCell(null);setDocument(next);setSavedVersion(response.data.updated_at);setLeaves(projectedLeaves);setTouched(new Set());setDirty(false);setMessage({error:false,text:"Wocheneinteilung gespeichert."+(changes.length?" "+changes.length+" Abwesenheit(en) mit der Urlaubsliste abgeglichen.":"")});
+      setEditingCell(null);setDocument(next);setSavedVersion(response.data.updated_at);setLeaves(projectedNow);setTouched(new Set());setDirty(false);setMessage({error:false,text:"Wocheneinteilung gespeichert."+(changes.length?" "+changes.length+" Abwesenheit(en) mit der Urlaubsliste abgeglichen.":"")});
     }catch{setMessage({error:true,text:"Woche konnte nicht gespeichert werden. Deine Eingaben bleiben erhalten."});}finally{finish();}
   }
   function download(){if(!document||dirty||!savedVersion||absenceConflicts.length||absenceCheck.applied)return;pdfPlan(week,document,tours).save("Toureneinteilung_"+week+".pdf");}

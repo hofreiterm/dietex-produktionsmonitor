@@ -114,3 +114,22 @@ test("Start time from tour master appears for assigned tours; unassigned status 
  let open=outstandingFleetTours(fleetDayUsage(doc,tours,[]),tours,[1]);assert.equal(open.length,1);assert.equal(open[0].tour.code,"102");
  doc.columns[0].days[0]=fleetManualText(doc.columns[0].days[0],"ZA",tours,[]);open=outstandingFleetTours(fleetDayUsage(doc,tours,[]),tours,[1]);assert.equal(open.length,2);
 });
+test("AI frees existing assignments on recorded leave and reassigns only to eligible available drivers",()=>{
+ const drivers=[d(1),d(2),d(3),d(4)],week="2027-01-18",doc=emptyPlan(drivers);
+ doc.columns[0].days[0]={text:"101",vehicle_id:id(11),vehicle_label:"TEST 11",tour_ids:[id(101)]};
+ doc.columns[1].days[0]={text:"102",vehicle_id:id(12),vehicle_label:"TEST 12",tour_ids:[id(102)]};
+ const leaves=[{employee_name:"Fahrer 1",day:week,status:"urlaub"},{employee_name:"Fahrer 2",day:week,status:"za"},{employee_name:"Fahrer 3",day:week,status:"krank"}];
+ const result=suggest(drivers,[t(101,{weekdays:[0]}),t(102,{weekdays:[]})],[v(11),v(12)],{week,document:doc,leaves});
+ assert.equal(result.absenceCount,3);
+ assert.deepEqual(result.document.columns.slice(0,3).map(c=>c.days[0].text),["Urlaub","ZA","Krankenstand"]);
+ assert.equal(result.document.columns[0].days[0].vehicle_id,null);
+ assert.equal(result.assigned,1);assert.equal(result.unassigned.length,1);assert.match(result.unassigned[0],/102/);
+ assert.equal(reconcileFleetLeave({...result,drivers,leaves,week}).conflicts.length,0);
+ assert.equal(doc.columns[0].days[0].text,"101");
+});
+test("AI keeps authoritative calendar even when local unsaved edits propose removing a leave",async()=>{
+ const {fleetSuggestionLeaves}=await import("../src/fleet-planning.js");
+ const leaves=[{employee_name:"Fahrer 1",day:"2027-01-18",status:"urlaub"}];
+ const merged=fleetSuggestionLeaves(leaves,[{employee_name:"Fahrer 1",day:"2027-01-18",status:null},{employee_name:"Fahrer 2",day:"2027-01-18",status:"krank"}]);
+ assert.equal(merged.length,2);assert.equal(merged[0].status,"urlaub");assert.equal(merged[1].status,"krank");
+});
