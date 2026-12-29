@@ -1,6 +1,6 @@
 import React from "react";
 import { Briefcase, ChevronRight, Factory, LayoutGrid, Shirt, Truck, Users } from "lucide-react";
-import { getMonitorGroup, MONITOR_GROUPS, OVERVIEW_VIEW } from "./monitor-navigation.js";
+import { getMonitorGroup, getVisibleMonitorGroups, OVERVIEW_VIEW } from "./monitor-navigation.js";
 
 const ICONS = { factory: Factory, shirt: Shirt, users: Users, briefcase: Briefcase, truck: Truck };
 const navButton = (active) =>
@@ -41,8 +41,9 @@ function GroupCard({ group, onSelect }) {
   );
 }
 
-export function MonitorNavigation({ view, onNavigate, onOpenCare }) {
-  const group = getMonitorGroup(view);
+export function MonitorNavigation({ view, onNavigate, onOpenCare, permissions }) {
+  const groups=getVisibleMonitorGroups(permissions);
+  const group=groups.find(g=>g.key===getMonitorGroup(view)?.key);
   const onSelect = (item) => item.external ? onOpenCare() : onNavigate(item.key);
   return (
     <>
@@ -50,7 +51,7 @@ export function MonitorNavigation({ view, onNavigate, onOpenCare }) {
         <button type="button" className={navButton(view === OVERVIEW_VIEW)} aria-current={view === OVERVIEW_VIEW ? "page" : undefined} onClick={() => onNavigate(OVERVIEW_VIEW)}>
           <LayoutGrid size={18} aria-hidden="true" /> Übersicht
         </button>
-        {MONITOR_GROUPS.map((entry) => {
+        {groups.map((entry) => {
           const Icon = ICONS[entry.icon];
           return (
             <button type="button" key={entry.key} className={navButton(group === entry)} aria-current={group === entry ? (view === entry.key ? "page" : "true") : undefined} onClick={() => onNavigate(entry.key)}>
@@ -72,8 +73,9 @@ export function MonitorNavigation({ view, onNavigate, onOpenCare }) {
   );
 }
 
-export function MonitorOverview({ view, onNavigate, onOpenCare }) {
-  const group = getMonitorGroup(view);
+export function MonitorOverview({ view, onNavigate, onOpenCare, permissions }) {
+  const groups=getVisibleMonitorGroups(permissions);
+  const group=groups.find(g=>g.key===getMonitorGroup(view)?.key);
   const allGroups = view === OVERVIEW_VIEW;
   if (!allGroups && (!group || view !== group.key)) return null;
   const onSelect = (item) => item.external ? onOpenCare() : onNavigate(item.key);
@@ -81,7 +83,7 @@ export function MonitorOverview({ view, onNavigate, onOpenCare }) {
     <div className="mx-auto max-w-6xl">
       <h1 className="mb-5 text-2xl font-black text-slate-900">{allGroups ? "Übersicht" : group.label}</h1>
       <div className={allGroups ? "grid gap-4 sm:grid-cols-2" : "max-w-2xl"}>
-        {(allGroups ? MONITOR_GROUPS : [group]).map((entry) => <GroupCard key={entry.key} group={entry} onSelect={onSelect} />)}
+        {(allGroups ? groups : [group]).map((entry) => <GroupCard key={entry.key} group={entry} onSelect={onSelect} />)}
       </div>
     </div>
   );
