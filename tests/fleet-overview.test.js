@@ -24,3 +24,16 @@ test("Month-only contract data is not displayed as an invented day", () => {
   assert.equal(contractStatus("2027-02-01", new Date(2026, 11, 29)).kind, "soon");
   assert.equal(contractStatus("2028-02-01", new Date(2026, 11, 29)), null);
 });
+
+import { FLEET_FIELDS, buildFleetPatch, parseField, editText } from "../src/fleet-overview.js";
+const field=(key)=>FLEET_FIELDS.find(f=>f.key===key);
+test("Validates, normalizes and changes individual cells without overwriting other fields",()=>{
+  assert.deepEqual(buildFleetPatch({registration_plate:"xx-123ab",power_kw:"103",insurance_premium:"1.035,10",contract_end_month:"03/2030"}),{registration_plate:"XX-123AB",power_kw:103,insurance_premium:1035.1,contract_end_month:"2030-03-01"});
+  assert.deepEqual(buildFleetPatch({assigned_to:""}),{assigned_to:null});
+  assert.equal(parseField(field("gap"),"nein"),"nein");
+  assert.throws(()=>buildFleetPatch({company:""}));
+  assert.throws(()=>buildFleetPatch({contract_end_month:"13/2030"}));
+  assert.throws(()=>buildFleetPatch({model_year:"1899"}));
+  assert.throws(()=>buildFleetPatch({insurance_premium:"-1"}));
+  assert.equal(editText(field("insurance_premium"),331.23),"331,23");
+});
