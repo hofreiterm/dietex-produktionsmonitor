@@ -7,6 +7,7 @@ import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
 import PersonnelLeave, { useLeaveAccess, useLeaveRows } from "./PersonnelLeave.jsx";
 import Warenverfolgung from "./Warenverfolgung.jsx";
+import FleetOverview from "./FleetOverview.jsx";
 import { MonitorNavigation, MonitorOverview } from "./MonitorNavigation.jsx";
 import { getMonitorStartView } from "./monitor-navigation.js";
 import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } from "./personnel-leave.js";
@@ -6874,6 +6875,8 @@ const tourColumns = Object.entries(
             onOpenCare={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}
           />
         )}
+
+        {view === "fuhrpark" && !fixedView && externalAccessPortal && <FleetOverview client={supabase} />}
 
         {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
         {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}
