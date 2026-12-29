@@ -43,6 +43,8 @@ export const FLEET_FIELDS = [
   { key:"make", label:"Marke", width:"w-32", group:"base" },
   { key:"model", label:"Typ / Modell", width:"w-40", group:"base" },
   { key:"vehicle_type", label:"Fahrzeugart", options:["LKW","PKW","Anhänger","Bus","Sonstiges"], width:"w-32", group:"base" },
+  { key:"planning_category", label:"Planungsart", options:["Bus","LKW","PKW","Anhänger LKW","Anhänger PKW"], width:"w-40", group:"base" },
+  { key:"tow_support", label:"Anhänger-Eignung", options:["Kein","LKW","PKW"], width:"w-40", group:"base" },
   { key:"use_purpose", label:"Verwendungsbestimmung", width:"w-40", group:"base" },
   { key:"model_year", label:"Baujahr", type:"integer", min:1900, max:2100, width:"w-24", group:"base" },
   { key:"power_kw", label:"kW", type:"integer", min:0, width:"w-24", group:"base" },
