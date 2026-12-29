@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { MONITOR_GROUPS, OVERVIEW_VIEW, getMonitorGroup, getMonitorStartView } from "../src/monitor-navigation.js";
+
+test("Every existing interactive menu item remains reachable once", () => {
+  const expected = ["annahme", "waschplan", "monitor", "stammdaten", "leitung", "personalplanung", "personalmonitor", "urlaubsliste", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "fuhrpark"];
+  const items = MONITOR_GROUPS.flatMap((group) => group.items);
+  assert.deepEqual(items.map((item) => item.key).sort(), expected.sort());
+  assert.equal(new Set(items.map((item) => item.key)).size, items.length);
+  assert.deepEqual(items.filter((item) => item.external).map((item) => item.key), ["pflegehilfe"]);
+  for (const group of MONITOR_GROUPS) {
+    assert.equal(getMonitorGroup(group.key), group);
+    for (const item of group.items) assert.equal(getMonitorGroup(item.key), group);
+  }
+  assert.equal(getMonitorGroup(OVERVIEW_VIEW), undefined);
+});
+
+test("Overview is the default only in the authenticated interactive application", () => {
+  assert.equal(getMonitorStartView(new URLSearchParams(), true), OVERVIEW_VIEW);
+  assert.equal(getMonitorStartView(new URLSearchParams("portal=personalplanung"), true), OVERVIEW_VIEW);
+  assert.equal(getMonitorStartView(new URLSearchParams(), false), "annahme");
+  for (const query of ["fixed=1", "station=jenway-kleinteile", "mode=uebernahme", "display=waescherei-gang"]) {
+    assert.equal(getMonitorStartView(new URLSearchParams(query), true), "annahme");
+  }
+});
+
+test("Explicit links including old kiosk and personnel routes keep their requested view", () => {
+  for (const view of ["uebernahme", "annahme", "monitor", "station", "waschplan", "touren", "expedit", "personaldisplay", "urlaubsliste", "personalplanung", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "uebersicht", "fuhrpark"]) {
+    for (const authenticated of [true, false]) {
+      assert.equal(getMonitorStartView(new URLSearchParams("view=" + view), authenticated), view);
+    }
+  }
+});

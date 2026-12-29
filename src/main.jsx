@@ -7,6 +7,9 @@ import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
 import PersonnelLeave, { useLeaveAccess, useLeaveRows } from "./PersonnelLeave.jsx";
 import Warenverfolgung from "./Warenverfolgung.jsx";
+import FleetOverview from "./FleetOverview.jsx";
+import { MonitorNavigation, MonitorOverview } from "./MonitorNavigation.jsx";
+import { getMonitorStartView } from "./monitor-navigation.js";
 import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } from "./personnel-leave.js";
 import personnelFloorPlanUrl from "./assets/plan-waescherei-putzerei.jpg";
 import tvFloorPlanUrl from "./assets/tv-grundriss.jpg";
@@ -907,9 +910,7 @@ function App({ authenticatedPortal = false }) {
   const externalAccessPortal = authenticatedPortal;
   const initialView = personnelDisplayPath
     ? "personaldisplay"
-    : externalAccessPortal
-      ? (params.get("view") || "annahme")
-      : (params.get("view") || "annahme");
+    : getMonitorStartView(params, externalAccessPortal);
   const personnelDisplayMode = initialView === "personaldisplay" || params.get("display") === "waescherei-gang";
   const requestedDisplayShiftValue = personnelDisplayPathMatch?.[1] || params.get("shift");
   const requestedDisplayShift = PERSONNEL_SHIFTS.some((shift) => shift.key === requestedDisplayShiftValue)
@@ -6851,51 +6852,31 @@ const tourColumns = Object.entries(
 
       <main className={`mx-auto w-full ${view === "personalmonitor" || view === "personaldisplay" ? "max-w-none" : "max-w-[1800px]"} ${personnelDisplayMode ? "p-0" : fixedView ? "p-2" : "p-5"}`}>
         {(!fixedView || takeoverMode) && (
-          <nav className="mb-5 flex flex-wrap justify-center gap-2">
-            {(takeoverMode
-              ? [
-                  ["annahme", "Kunden übernehmen"],
-                ]
-              : expeditMode
-              ? [
-                  ["monitor", "Verpackungsmonitor"],
-                ]
-              : externalAccessPortal
-              ? [
-                  ["annahme", "Kunden übernehmen"],
-                  ["waschplan", "Waschplan"],
-                  ["monitor", "Verpackungsmonitor"],
-                  ["stammdaten", "Stammdaten"],
-                  ["leitung", "Produktionsleitung"],
-                  ["personalplanung", "Personalplanung"],
-                  ["personalmonitor", "Personalübersicht"],
-                ]
-              : [
-                  ["annahme", "Kunden übernehmen"],
-                  ["waschplan", "Waschplan"],
-                  ["monitor", "Verpackungsmonitor"],
-                  ["stammdaten", "Stammdaten"],
-                  ["leitung", "Produktionsleitung"],
-                  ["personalmonitor", "Personalübersicht"],
-                  ["personalplanung", "Personalplanung"],
-                ]).map(([key, label]) => (
-              <Button key={key} active={view === key} onClick={() => goToView(key)}>
-                {label}
-              </Button>
-            ))}
-            {!takeoverMode && !expeditMode && (
-              <Button active={view === "urlaubsliste"} onClick={() => goToView("urlaubsliste")}>Urlaubsliste</Button>
-            )}
-            {!takeoverMode && !expeditMode && (
-              <><Button active={view === "warenverfolgung"} onClick={() => goToView("warenverfolgung")}>Warenverfolgung</Button><Button active={view === "auftragsverfolgung"} onClick={() => goToView("auftragsverfolgung")}>Auftragsverfolgung</Button><Button active={view === "bearbeitungsvorschau"} onClick={() => goToView("bearbeitungsvorschau")}>Bearbeitungsvorschau</Button><Button active={view === "interneverrechnung"} onClick={() => goToView("interneverrechnung")}>Interne Verrechnung</Button></>
-            )}
-            {!takeoverMode && !expeditMode && (
-              <Button onClick={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}>
-                Pflegehilfe
-              </Button>
-            )}
-          </nav>
+          takeoverMode || expeditMode ? (
+            <nav className="mb-5 flex flex-wrap justify-center gap-2">
+              {takeoverMode ? (
+                <Button active={view === "annahme"} onClick={() => goToView("annahme")}>Kunden übernehmen</Button>
+              ) : (
+                <Button active={view === "monitor"} onClick={() => goToView("monitor")}>Verpackungsmonitor</Button>
+              )}
+            </nav>
+          ) : (
+            <MonitorNavigation
+              view={view}
+              onNavigate={goToView}
+              onOpenCare={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}
+            />
+          )
         )}
+        {!fixedView && !takeoverMode && !expeditMode && (
+          <MonitorOverview
+            view={view}
+            onNavigate={goToView}
+            onOpenCare={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}
+          />
+        )}
+
+        {view === "fuhrpark" && !fixedView && externalAccessPortal && <FleetOverview client={supabase} />}
 
         {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
         {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}
