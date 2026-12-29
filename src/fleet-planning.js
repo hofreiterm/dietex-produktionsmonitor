@@ -1,4 +1,4 @@
-import {WEEKDAYS,shiftDate,emptyCell,validatePlan,cellVehicleIds,hasUnresolvedVehicle} from "./fleet-week.js";
+import {WEEKDAYS,shiftDate,emptyCell,validatePlan,cellVehicleIds,hasUnresolvedVehicle,findMentionedVehicles,vehicleReferenceCodes} from "./fleet-week.js";
 export const DRIVER_FIELDS="id,display_label,position,active,weekly_hours,max_workdays,fixed_days,license_classes,preferred_vehicle_ids,notes";
 export const TOUR_FIELDS="id,code,label,active,vehicle_class,trailer_requirement,preferred_vehicle_ids,weekdays,planned_hours,company_before_hours,company_after_hours,notes";
 export const VEHICLE_FIELDS="id,registration_plate,make,model,archived_at,planning_category,tow_support";
@@ -6,11 +6,80 @@ export const LICENSES=["B","BE","C","CE","C1","C1E","E"];
 export const driverLabel=d=>d.display_label+(d.license_classes?.length?" "+d.license_classes.join(","):"");
 export const tourLabel=t=>[t.code,t.label].filter(Boolean).join(" ");
 export function routeIds(text,tours){
-  const value=String(text||"").trim().replace(/^Start\s+\d{1,2}(?::\d{2})?\s*Uhr\s*/i,"");
+  const value=String(text||"").trim().replace(/^Start\s+\d{1,2}(?::\d{2})?\s*Uhr\s*/i,"").replace(/^Tour\s+/i,"");
   const m=value.match(/^(?:Teil\s+)?(\d{3}(?:\s*\+\s*\d{3})*)\b/i);
-  const codes=m?m[1].match(/\d{3}/g):tours.filter(t=>value===t.code||value.startsWith(t.code+" ")).map(t=>t.code);
+  const codes=m?m[1].match(/\d{3}/g):tours.filter(t=>{const code=String(t.code).toLowerCase(),input=value.toLowerCase();return input===code||input.startsWith(code+" ")||input.startsWith(code+"(");}).map(t=>t.code);
   for(const part of value.matchAll(/\bTeil\s+(\d{3})\b/gi))codes.push(part[1]);
   return tours.filter(t=>codes.includes(t.code)).map(t=>t.id);
+}
+// The compact surname format matches the existing Excel entries. Preserve group labels.
+export function fleetDriverShortName(name){
+  const value=String(name||"").trim();
+  return /[/&+,]/.test(value)?value:(value.split(/\s+/).pop()||"");
+}
+export function selectFleetTour(cell,tour,driverName){
+  if(!tour)return cell;
+  const short=fleetDriverShortName(driverName);
+  return {...emptyCell(),text:[tourLabel(tour),short&&!String(tour.label||"").toLowerCase().includes(short.toLowerCase())?short:""].filter(Boolean).join(" "),
+    tour_ids:[tour.id],vehicle_id:cell.vehicle_id||null,vehicle_label:cell.vehicle_label||null,trailer_id:cell.trailer_id||null,trailer_label:cell.trailer_label||null};
+}
+function platePattern(plate){
+  // Match a complete registration (with or without the usual spaces/hyphens).
+  const normalized=String(plate||"").replace(/[^a-z0-9]/gi,"");
+  if(normalized.length<5)return null;
+  return new RegExp("(^|[^a-z0-9])("+normalized.split("").join("[\\s-]*")+")(?=$|[^a-z0-9])","i");
+}
+function mentionedFleetVehicles(text,vehicles){
+  const found=new Map(findMentionedVehicles(text,vehicles).map(v=>[v.id,v]));
+  for(const v of vehicles)if(!v.archived_at&&platePattern(v.registration_plate)?.test(text))found.set(v.id,v);
+  return [...found.values()];
+}
+export function selectFleetVehicle(cell,vehicle){
+  // Replace old single-vehicle shorthand, without erasing combined tour/vehicle notes.
+  const refs=vehicleReferenceCodes(cell.text),previous=cell.vehicle_label;
+  let text=cell.text;
+  if(refs.length===1)text=text.replace(/\(\s*(?:bus\s+)?\d{3}\s*\)/gi,"").trim();
+  if(previous){
+    text=text.split("("+previous+")").join("").trim();
+    const pattern=platePattern(previous);
+    if(pattern)text=text.replace(pattern,"$1").replace(/\(\s*\)/g,"").trim();
+  }
+  return {...cell,text,excel_fill:undefined,vehicle_id:vehicle?.id||null,vehicle_label:vehicle?.registration_plate||null,
+    additional_vehicle_ids:(cell.additional_vehicle_ids||[]).filter(id=>id!==vehicle?.id)};
+}
+export function fleetManualText(cell,text,tours,vehicles){
+  if(isAbsenceOrFree(text))return {...emptyCell(),text};
+  const found=mentionedFleetVehicles(text,vehicles),old=mentionedFleetVehicles(cell.text,vehicles);
+  const suggestion=found.length===1?found[0]:null,oldSuggestion=old.length===1?old[0]:null;
+  const keep=oldSuggestion?.id!==cell.vehicle_id;
+  return {...cell,excel_fill:undefined,text,tour_ids:routeIds(text,tours),additional_vehicle_ids:found.length>1?found.map(v=>v.id):[],
+    vehicle_id:suggestion?.id||(keep?cell.vehicle_id:null),vehicle_label:suggestion?.registration_plate||(keep?cell.vehicle_label:null)};
+}
+export function fleetCellTourIds(cell,tours){
+  return [...new Set([...(cell.tour_ids||[]),...routeIds(cell.text,tours)])];
+}
+export function fleetDayUsage(document,tours,vehicles){
+  return WEEKDAYS.map((day,di)=>{
+    const usage={tours:new Map(),vehicles:new Map()};
+    for(const col of document?.columns||[]){
+      const cell=col.days[di],entry={driverId:col.driver_id,driver:col.label};
+      const vehicleIds=new Set([...cellVehicleIds(cell),...mentionedFleetVehicles(cell.text,vehicles).map(v=>v.id)]);
+      // Unknown historical vehicle shorthand is still comparable with another identical shorthand.
+      for(const code of vehicleReferenceCodes(cell.text)){
+        if(!vehicles.some(v=>vehicleIds.has(v.id)&&v.registration_plate?.match(/\d+/)?.[0]===code))vehicleIds.add("code:"+code);
+      }
+      for(const [map,ids] of [[usage.tours,fleetCellTourIds(cell,tours)],[usage.vehicles,vehicleIds]]){
+        for(const id of ids){if(!map.has(id))map.set(id,[]);map.get(id).push(entry);}
+      }
+    }
+    return usage;
+  });
+}
+export function fleetAssignmentConflicts(usage,tours,vehicles){
+  return usage.flatMap((day,di)=>["tours","vehicles"].flatMap(type=>[...day[type]].filter(([,entries])=>entries.length>1).map(([id,entries])=>{
+    const label=type==="tours"?tourLabel(tours.find(t=>t.id===id)||{code:"Unbekannte Tour"}):id.startsWith("code:")?"Fahrzeugnummer "+id.slice(5):vehicles.find(v=>v.id===id)?.registration_plate||"Unbekanntes Fahrzeug";
+    return {type,id,day:WEEKDAYS[di],dayIndex:di,label,entries};
+  })));
 }
 export function licenseEligible(driver,tour){
   const c=new Set(driver.license_classes||[]);
@@ -72,7 +141,7 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
     const cell=col.days[di],d=byDriver.get(col.driver_id),date=shiftDate(week,di);
     if(isWork(cell)){
       const total=totals.get(col.driver_id);total.days++;
-      const ids=cell.tour_ids?.length?cell.tour_ids:routeIds(cell.text,tours);
+      const ids=fleetCellTourIds(cell,tours);
       const h=ids.map(id=>hours(byTour.get(id)));
       if(!h.length||h.some(x=>x===null||!Number.isFinite(x)))total.unknown=true;else total.hours+=h.reduce((a,b)=>a+b,0);
     }
@@ -80,7 +149,7 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
   for(let di=0;di<6;di++){
     if(holidays.includes(di))continue;
     const day=shiftDate(week,di),occupied=new Set(),covered=new Set();
-    for(const col of plan.columns){const cell=col.days[di];for(const id of cellVehicleIds(cell))occupied.add(id);for(const id of cell.tour_ids?.length?cell.tour_ids:routeIds(cell.text,tours))covered.add(id);}
+    for(const col of plan.columns){const cell=col.days[di];for(const id of cellVehicleIds(cell))occupied.add(id);for(const id of fleetCellTourIds(cell,tours))covered.add(id);}
     const unresolved=plan.columns.some(col=>hasUnresolvedVehicle(col.days[di],vehicles));
     const jobs=tours.filter(t=>t.active&&(t.weekdays||[]).includes(di)&&!covered.has(t.id));
     jobs.sort((a,b)=>Number(b.trailer_requirement!=="Kein")-Number(a.trailer_requirement!=="Kein")||String(a.code).localeCompare(String(b.code),"de",{numeric:true}));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createFleetSuggestion,licenseEligible,routeIds,reconcileFleetLeave,copyFleetWeekPlan,tourNetHours,tourTotalHours} from "../src/fleet-planning.js";
+import {createFleetSuggestion,licenseEligible,routeIds,reconcileFleetLeave,copyFleetWeekPlan,tourNetHours,tourTotalHours,selectFleetTour,selectFleetVehicle,fleetManualText,fleetDayUsage,fleetAssignmentConflicts,fleetCellTourIds} from "../src/fleet-planning.js";
 import {emptyPlan,vehicleConflicts,assignmentText,hasUnresolvedVehicle} from "../src/fleet-week.js";
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const d=(n,changes={})=>({id:id(n),display_label:"Fahrer "+n,active:true,position:n,weekly_hours:8,max_workdays:1,fixed_days:[0,1],license_classes:["B"],preferred_vehicle_ids:[],...changes});
@@ -40,4 +40,43 @@ test("Net tour duration excludes fixed company work, total counts it exactly onc
   assert.equal(tourTotalHours(7.25,"",0),null);
   assert.equal(tourTotalHours(24,0.5,0.5),null);
   assert.equal(tourNetHours({planned_hours:8,company_before_hours:null,company_after_hours:0}),null);
+});
+
+test("Cell tour and vehicle selections generate the familiar short driver name and car",()=>{
+  const tour=t(200,{label:null}), vehicle={...v(11),registration_plate:"TEST-347"};
+  const doc=emptyPlan([d(1,{display_label:"Given Example"})]);
+  let cell=selectFleetTour(doc.columns[0].days[0],tour,"Given Example");
+  assert.equal(cell.text,"200 Example");
+  assert.deepEqual(cell.tour_ids,[tour.id]);
+  cell=selectFleetVehicle(cell,vehicle);
+  assert.equal(assignmentText(cell),"200 Example\nFzg: TEST-347");
+  assert.equal(cell.vehicle_id,vehicle.id);
+  const next=selectFleetVehicle({...cell,text:"200 Example (347)"},{...v(12),registration_plate:"TEST-350"});
+  assert.equal(next.text,"200 Example");assert.match(assignmentText(next),/TEST-350/);
+  const manual=fleetManualText(next,"200 Example extra notes",[tour],[vehicle,v(12)]);
+  assert.deepEqual(manual.tour_ids,[tour.id]);assert.equal(manual.vehicle_id,v(12).id);
+  const free=fleetManualText(manual,"Frei",[tour],[vehicle,v(12)]);
+  assert.equal(free.vehicle_id,null);assert.deepEqual(fleetCellTourIds(free,[tour]),[]);
+});
+test("Duplicate tour and vehicle warnings cover all driver groups, only on the same day",()=>{
+  const tours=[t(200,{label:null}),t(201,{label:null})],vehicles=[{...v(11),registration_plate:"TEST-347"}],doc=emptyPlan([d(1),d(2),d(3)]);
+  doc.columns[0].days[0]=selectFleetVehicle(selectFleetTour(doc.columns[0].days[0],tours[0],"Given Example"),vehicles[0]);
+  doc.columns[1].days[0]=fleetManualText(doc.columns[1].days[0],"Tour 200 (347)",tours,vehicles);
+  doc.columns[2].days[1]=fleetManualText(doc.columns[2].days[1],"200 other (347)",tours,vehicles);
+  let conflicts=fleetAssignmentConflicts(fleetDayUsage(doc,tours,vehicles),tours,vehicles);
+  assert.equal(conflicts.length,2);
+  assert.deepEqual(conflicts.map(c=>[c.type,c.dayIndex,c.entries.length]),[["tours",0,2],["vehicles",0,2]]);
+  doc.columns[1].days[0]=fleetManualText(doc.columns[1].days[0],"201 other",tours,vehicles);
+  conflicts=fleetAssignmentConflicts(fleetDayUsage(doc,tours,vehicles),tours,vehicles);
+  assert.equal(conflicts.length,0);
+});
+test("Manual combined and named routes, full plates, and unresolved duplicate shorthand",()=>{
+  const tours=[t(200),t(201),t(202,{code:"T1"})],vehicles=[{...v(11),registration_plate:"TEST-347"}],doc=emptyPlan([d(1),d(2)]);
+  const cell=fleetManualText(doc.columns[0].days[0],"200 + 201 TEST-347",tours,vehicles);
+  assert.deepEqual(cell.tour_ids,[id(200),id(201)]);assert.equal(cell.vehicle_id,id(11));
+  assert.deepEqual(routeIds("t1 other",tours),[id(202)]);
+  doc.columns[0].days[0]=fleetManualText(doc.columns[0].days[0],"200 (999)",tours,vehicles);
+  doc.columns[1].days[0]=fleetManualText(doc.columns[1].days[0],"201 (999)",tours,vehicles);
+  const conflicts=fleetAssignmentConflicts(fleetDayUsage(doc,tours,vehicles),tours,vehicles);
+  assert.equal(conflicts.length,1);assert.equal(conflicts[0].label,"Fahrzeugnummer 999");
 });
