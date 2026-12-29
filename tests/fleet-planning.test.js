@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createFleetSuggestion,licenseEligible,routeIds,reconcileFleetLeave,copyFleetWeekPlan} from "../src/fleet-planning.js";
+import {createFleetSuggestion,licenseEligible,routeIds,reconcileFleetLeave,copyFleetWeekPlan,tourNetHours,tourTotalHours} from "../src/fleet-planning.js";
 import {emptyPlan,vehicleConflicts,assignmentText,hasUnresolvedVehicle} from "../src/fleet-week.js";
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const d=(n,changes={})=>({id:id(n),display_label:"Fahrer "+n,active:true,position:n,weekly_hours:8,max_workdays:1,fixed_days:[0,1],license_classes:["B"],preferred_vehicle_ids:[],...changes});
@@ -30,4 +30,14 @@ test("Multiple imported vehicles stay occupied and missing registrations are fla
  assert.equal(hasUnresolvedVehicle(doc.columns[0].days[0],vehicles),false);assert.equal(hasUnresolvedVehicle({...doc.columns[0].days[0],additional_vehicle_ids:[id(11)]},vehicles),true);
  const result=suggest(drivers,[t(101,{weekdays:[0]}),t(102,{weekdays:[0]})],vehicles,{document:doc});
  assert.equal(result.assigned,1);assert.equal(result.document.columns[1].days[0].vehicle_id,id(13));
+});
+
+test("Net tour duration excludes fixed company work, total counts it exactly once",()=>{
+  assert.equal(tourTotalHours(7.25,0.5,0.5),8.25);
+  assert.equal(tourNetHours({planned_hours:8.25,company_before_hours:0.5,company_after_hours:0.5}),7.25);
+  assert.equal(tourTotalHours(7.25,0,0),7.25);
+  assert.equal(tourTotalHours(7.25,null,0),null);
+  assert.equal(tourTotalHours(7.25,"",0),null);
+  assert.equal(tourTotalHours(24,0.5,0.5),null);
+  assert.equal(tourNetHours({planned_hours:8,company_before_hours:null,company_after_hours:0}),null);
 });

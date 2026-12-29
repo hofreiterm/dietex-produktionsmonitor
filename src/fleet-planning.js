@@ -45,8 +45,18 @@ export function reconcileFleetLeave({document,drivers,leaves,week}){
 export function copyFleetWeekPlan(document){
   return {...document,columns:document.columns.map(col=>({...col,days:col.days.map(cell=>{
     const t=normalizeAbsence(cell.text);
-    return !isWork(cell)&&["urlaub","urlaub angefragt","za","krankenstand","sonstiges","feiertag"].includes(t)?emptyCell():{...cell};
+    return !isWork(cell)&&["urlaub","urlaub angefragt","za","krankenstand","sonstiges","feiertag"].includes(t)?emptyCell():{...cell,excel_fill:undefined};
   })}))};
+}
+export function tourNetHours(t){
+  if(t?.planned_hours==null||t.company_before_hours==null||t.company_after_hours==null)return null;
+  const result=Number(t.planned_hours)-Number(t.company_before_hours)-Number(t.company_after_hours);
+  return Number.isFinite(result)&&result>0?Math.round(result*100)/100:null;
+}
+export function tourTotalHours(net,before,after){
+  if([net,before,after].some(v=>v==null||v===""))return null;
+  const numbers=[net,before,after].map(Number),total=numbers.reduce((a,b)=>a+b,0);
+  return numbers.every(Number.isFinite)&&numbers[0]>0&&numbers.slice(1).every(n=>n>=0)&&total<=24?Math.round(total*100)/100:null;
 }
 const hours=t=>t?.planned_hours==null?null:Number(t.planned_hours);
 export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,week,holidays=[]}){
