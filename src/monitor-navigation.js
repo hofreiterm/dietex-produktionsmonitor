@@ -52,6 +52,7 @@ export const MONITOR_GROUPS = [
       { key: "fahrerstamm", label: "Mitarbeiterstamm" },
       { key: "tourenstamm", label: "Tourenstamm" },
       { key: "fahrerurlaub", label: "Urlaubsliste Fahrer" },
+      { key: "fahrtenbuch", label: "Persönliches Fahrtenbuch" },
     ],
   },
 ];
@@ -84,7 +85,7 @@ export function getMonitorStartView(params, authenticatedPortal) {
 export function canOpenMonitorView(view, permissions){
   if(view==="benutzerverwaltung")return Boolean(permissions?.admin);
   if(!permissions)return true;
-  if(["bereich-fuhrpark","fuhrpark","wochenplanung","fahrerstamm","tourenstamm"].includes(view))return Boolean(permissions.fleetRead);
+  if(["bereich-fuhrpark","fuhrpark","wochenplanung","fahrerstamm","tourenstamm","fahrtenbuch"].includes(view))return Boolean(permissions.fleetRead);
   if(view==="fahrerurlaub")return Boolean(permissions.fleetRead&&permissions.fleetEdit);
   if(view==="urlaubsliste")return Boolean(permissions.leave);
   return true;

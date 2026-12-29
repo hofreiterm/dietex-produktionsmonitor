@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createFleetSuggestion,licenseEligible,routeIds,reconcileFleetLeave,copyFleetWeekPlan,tourNetHours,tourTotalHours,selectFleetTour,selectFleetVehicle,fleetManualText,fleetDayUsage,fleetAssignmentConflicts,fleetCellTourIds} from "../src/fleet-planning.js";
+import {createFleetSuggestion,licenseEligible,routeIds,reconcileFleetLeave,copyFleetWeekPlan,tourNetHours,tourTotalHours,selectFleetTour,selectFleetVehicle,fleetManualText,fleetDayUsage,fleetAssignmentConflicts,fleetCellTourIds,TOUR_START_TIMES,formatPlannedStart,licenseMeetsRequirement} from "../src/fleet-planning.js";
 import {emptyPlan,vehicleConflicts,assignmentText,hasUnresolvedVehicle} from "../src/fleet-week.js";
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const d=(n,changes={})=>({id:id(n),display_label:"Fahrer "+n,active:true,position:n,weekly_hours:8,max_workdays:1,fixed_days:[0,1],license_classes:["B"],preferred_vehicle_ids:[],...changes});
-const v=(n,category="Bus",tow="Kein")=>({id:id(n),registration_plate:"TEST "+n,planning_category:category,tow_support:tow,archived_at:null});
+const v=(n,category="Bus",tow="Kein")=>({id:id(n),registration_plate:"TEST "+n,planning_category:category,tow_support:tow,required_license:category==="LKW"?"C":category==="Anhänger LKW"?"CE":category==="Anhänger PKW"?"BE":"B",archived_at:null});
 const t=(n,changes={})=>({id:id(n),code:String(n),label:"Tour",active:true,vehicle_class:"Bus",trailer_requirement:"Kein",preferred_vehicle_ids:[],weekdays:[0,1],planned_hours:8,...changes});
 const suggest=(drivers,tours,vehicles,changes={})=>createFleetSuggestion({document:emptyPlan(drivers),drivers,tours,vehicles,week:"2027-01-04",leaves:[],holidays:[],...changes});
 test("Preference, weekly hours and number of weekdays",()=>{const drivers=[d(1,{preferred_vehicle_ids:[id(12)]}),d(2)];const result=suggest(drivers,[t(101)],[v(11),v(12)]);assert.equal(result.assigned,2);assert.equal(result.document.columns[0].days[0].vehicle_id,id(12));assert.equal(result.document.columns[1].days[1].vehicle_id,id(11));});
@@ -79,4 +79,15 @@ test("Manual combined and named routes, full plates, and unresolved duplicate sh
   doc.columns[1].days[0]=fleetManualText(doc.columns[1].days[0],"201 (999)",tours,vehicles);
   const conflicts=fleetAssignmentConflicts(fleetDayUsage(doc,tours,vehicles),tours,vehicles);
   assert.equal(conflicts.length,1);assert.equal(conflicts[0].label,"Fahrzeugnummer 999");
+});
+
+test("Minimum licence is an explicit vehicle qualification, not guessed from its category",()=>{
+  assert.equal(licenseMeetsRequirement(d(1,{license_classes:["C1"]}),"C"),false);
+  assert.equal(licenseMeetsRequirement(d(1,{license_classes:["CE"]}),"C1E"),true);
+  assert.equal(licenseMeetsRequirement(d(1),null),false);
+  const vehicles=[{...v(11),required_license:null},v(12)];
+  const result=suggest([d(1)],[t(101,{weekdays:[0]})],vehicles);
+  assert.equal(result.assigned,1);assert.equal(result.document.columns[0].days[0].vehicle_id,id(12));
+  assert.equal(suggest([d(1)],[t(101,{weekdays:[0]})],vehicles.slice(0,1)).assigned,0);
+  assert.equal(TOUR_START_TIMES.length,96);assert.equal(formatPlannedStart("05:30:00"),"05:30");
 });

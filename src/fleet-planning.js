@@ -1,8 +1,21 @@
 import {WEEKDAYS,shiftDate,emptyCell,validatePlan,cellVehicleIds,hasUnresolvedVehicle,findMentionedVehicles,vehicleReferenceCodes} from "./fleet-week.js";
 export const DRIVER_FIELDS="id,display_label,position,active,weekly_hours,max_workdays,fixed_days,license_classes,preferred_vehicle_ids,notes";
-export const TOUR_FIELDS="id,code,label,active,vehicle_class,trailer_requirement,preferred_vehicle_ids,weekdays,planned_hours,company_before_hours,company_after_hours,notes";
-export const VEHICLE_FIELDS="id,registration_plate,make,model,archived_at,planning_category,tow_support";
+export const TOUR_FIELDS="id,code,label,active,vehicle_class,trailer_requirement,preferred_vehicle_ids,weekdays,planned_start_time,planned_hours,company_before_hours,company_after_hours,notes";
+export const VEHICLE_FIELDS="id,registration_plate,make,model,archived_at,planning_category,tow_support,required_license";
 export const LICENSES=["B","BE","C","CE","C1","C1E","E"];
+export const TOUR_START_TIMES=Array.from({length:96},(_,i)=>String(Math.floor(i/4)).padStart(2,"0")+":"+String((i%4)*15).padStart(2,"0"));
+export const formatPlannedStart=value=>typeof value==="string"?value.slice(0,5):"";
+export function licenseMeetsRequirement(driver,requirement){
+  const c=new Set(driver?.license_classes||[]);
+  if(!requirement)return false;
+  if(requirement==="B")return c.has("B")||c.has("BE");
+  if(requirement==="BE")return c.has("BE")||c.has("B")&&c.has("E");
+  if(requirement==="C1")return ["C1","C1E","C","CE"].some(x=>c.has(x));
+  if(requirement==="C1E")return c.has("C1E")||c.has("CE")||(c.has("C1")||c.has("C"))&&c.has("E");
+  if(requirement==="C")return c.has("C")||c.has("CE");
+  if(requirement==="CE")return c.has("CE")||c.has("C")&&c.has("E");
+  return false;
+}
 export const driverLabel=d=>d.display_label+(d.license_classes?.length?" "+d.license_classes.join(","):"");
 export const tourLabel=t=>[t.code,t.label].filter(Boolean).join(" ");
 export function routeIds(text,tours){
@@ -81,13 +94,14 @@ export function fleetAssignmentConflicts(usage,tours,vehicles){
     return {type,id,day:WEEKDAYS[di],dayIndex:di,label,entries};
   })));
 }
-export function licenseEligible(driver,tour){
-  const c=new Set(driver.license_classes||[]);
-  const heavy=tour.vehicle_class==="LKW";
-  if(heavy&&!c.has("C")&&!c.has("CE"))return false;
-  if(!heavy&&!c.has("B")&&!c.has("BE"))return false;
-  if(tour.trailer_requirement==="LKW"&&!c.has("CE")&&!(c.has("C")&&c.has("E")))return false;
-  if(tour.trailer_requirement==="PKW"&&!c.has("BE")&&!(c.has("B")&&c.has("E")))return false;
+export function licenseEligible(driver,tour,vehicle=null,trailer=null){
+  const c=new Set(driver?.license_classes||[]);
+  if(vehicle){
+    if(!licenseMeetsRequirement(driver,vehicle.required_license))return false;
+  }else if(!licenseMeetsRequirement(driver,tour.vehicle_class==="LKW"?"C":"B"))return false;
+  if(trailer&&!licenseMeetsRequirement(driver,trailer.required_license))return false;
+  if(tour.trailer_requirement==="LKW"&&!licenseMeetsRequirement(driver,"CE")&&!(vehicle&&trailer&&licenseMeetsRequirement(driver,"C1E")))return false;
+  if(tour.trailer_requirement==="PKW"&&!licenseMeetsRequirement(driver,"BE"))return false;
   return true;
 }
 const unavailable={urlaub:"Urlaub",za:"ZA",krank:"Krankenstand",sonstiges:"Sonstiges",angefragt:"Urlaub angefragt"};
@@ -158,26 +172,27 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
       const duration=hours(tour);
       if(!tour.vehicle_class||!tour.trailer_requirement||duration==null){unassigned.push(WEEKDAYS[di]+" · "+tour.code+": Fahrzeugart, Anhänger oder Dauer fehlt.");continue;}
       const preferred=tour.preferred_vehicle_ids||[];
-      let cars=activeVehicles.filter(v=>v.planning_category===tour.vehicle_class&&!occupied.has(v.id)&&(!preferred.length||preferred.includes(v.id)));
+      let cars=activeVehicles.filter(v=>v.planning_category===tour.vehicle_class&&v.required_license&&!occupied.has(v.id)&&(!preferred.length||preferred.includes(v.id)));
       if(tour.trailer_requirement!=="Kein")cars=cars.filter(v=>v.tow_support===tour.trailer_requirement);
-      const trailer=tour.trailer_requirement==="Kein"?null:activeVehicles.find(v=>v.planning_category==="Anhänger "+tour.trailer_requirement&&!occupied.has(v.id));
-      if(!cars.length||(tour.trailer_requirement!=="Kein"&&!trailer)){unassigned.push(WEEKDAYS[di]+" · "+tour.code+": Kein passendes freies Fahrzeug/Anhänger.");continue;}
+      const trailers=tour.trailer_requirement==="Kein"?[null]:activeVehicles.filter(v=>v.planning_category==="Anhänger "+tour.trailer_requirement&&v.required_license&&!occupied.has(v.id));
+      if(!cars.length||!trailers.length){unassigned.push(WEEKDAYS[di]+" · "+tour.code+": Kein passendes freies Fahrzeug/Anhänger mit hinterlegtem Mindestführerschein.");continue;}
       const options=[];
       for(const col of plan.columns){
         const driver=byDriver.get(col.driver_id),used=totals.get(col.driver_id),cell=col.days[di];
-        if(!driver?.active||cell.text||cellVehicleIds(cell).length||leave.has(driver.display_label+"|"+day)||!licenseEligible(driver,tour))continue;
+        if(!driver?.active||cell.text||cellVehicleIds(cell).length||leave.has(driver.display_label+"|"+day))continue;
         if(driver.weekly_hours==null||driver.max_workdays==null||used.unknown||used.days>=Number(driver.max_workdays)||used.hours+duration>Number(driver.weekly_hours)+1e-8)continue;
         if(driver.fixed_days?.length&&!driver.fixed_days.includes(di))continue;
-        for(const vehicle of cars){
+        for(const vehicle of cars)for(const trailer of trailers){
+          if(!licenseEligible(driver,tour,vehicle,trailer))continue;
           const a=preferred.indexOf(vehicle.id),b=(driver.preferred_vehicle_ids||[]).indexOf(vehicle.id);
           const score=(a<0?6:a)*8+(b<0?6:b)*4+used.hours/100+used.days/1000;
-          options.push({col,driver,vehicle,used,score});
+          options.push({col,driver,vehicle,trailer,used,score});
         }
       }
       options.sort((a,b)=>a.score-b.score||a.driver.position-b.driver.position||a.driver.display_label.localeCompare(b.driver.display_label,"de"));
       const chosen=options[0];
       if(!chosen){unassigned.push(WEEKDAYS[di]+" · "+tour.code+": Kein verfügbarer Fahrer mit passenden Klassen, Tagen und Stunden.");continue;}
-      const {col,vehicle,used}=chosen;
+      const {col,vehicle,trailer,used}=chosen;
       col.days[di]={text:tourLabel(tour)+" ("+vehicle.registration_plate+")",vehicle_id:vehicle.id,vehicle_label:vehicle.registration_plate,tour_ids:[tour.id],trailer_id:trailer?.id||null,trailer_label:trailer?.registration_plate||null};
       used.days++;used.hours+=duration;occupied.add(vehicle.id);if(trailer)occupied.add(trailer.id);assigned++;
     }
@@ -187,5 +202,7 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
   if(unscheduled)warnings.push(unscheduled+" aktive Touren ohne regelmäßige Tage; sie werden nicht automatisch vorgeschlagen.");
   const incompleteDrivers=drivers.filter(d=>d.active&&(d.weekly_hours==null||d.max_workdays==null||!d.license_classes?.length)).length;
   if(incompleteDrivers)warnings.push(incompleteDrivers+" aktive Fahrer ohne vollständige Stunden-, Tage- oder Führerscheindaten.");
+  const unknownMinimum=activeVehicles.filter(v=>v.planning_category&&!v.required_license).length;
+  if(unknownMinimum)warnings.push(unknownMinimum+" Fahrzeuge/Anhänger ohne bestätigten Mindestführerschein; nicht automatisch einteilen.");
   return {document:plan,assigned,absenceCount,scheduled,unassigned,warnings};
 }

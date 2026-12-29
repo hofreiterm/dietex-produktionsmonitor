@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {CalendarDays,ChevronLeft,ChevronRight,Copy,Download,MessageCircle,Plus,RefreshCw,Save,X} from "lucide-react";
-import {DRIVER_FIELDS,TOUR_FIELDS,VEHICLE_FIELDS,createFleetSuggestion,tourLabel,reconcileFleetLeave,copyFleetWeekPlan,isAbsenceOrFree,selectFleetTour,selectFleetVehicle,fleetManualText,fleetCellTourIds,fleetDayUsage,fleetAssignmentConflicts} from "./fleet-planning.js";
+import {DRIVER_FIELDS,TOUR_FIELDS,VEHICLE_FIELDS,createFleetSuggestion,tourLabel,reconcileFleetLeave,copyFleetWeekPlan,isAbsenceOrFree,selectFleetTour,selectFleetVehicle,fleetManualText,fleetCellTourIds,fleetDayUsage,fleetAssignmentConflicts,formatPlannedStart,licenseMeetsRequirement} from "./fleet-planning.js";
 import {austrianHoliday} from "./personnel-leave.js";
 import {jsPDF} from "jspdf";
 import {WEEKDAYS,monday,shiftDate,formatDate,weekTitle,emptyPlan,emptyColumn,validatePlan,blocks,FLEET_EXCEL_COLORS,fleetHeaderFill,fleetCellFill,assignmentText,hasUnresolvedVehicle} from "./fleet-week.js";
@@ -64,7 +64,7 @@ function pdfPlan(week,plan){
   return pdf;
 }
 
-function FleetCellChoices({cell,dayIndex,col,tours,vehicles,dayUsage,busy,onChange,onClose}){
+function FleetCellChoices({cell,dayIndex,col,driver,tours,vehicles,dayUsage,busy,onChange,onClose}){
   const day=WEEKDAYS[dayIndex],ids=fleetCellTourIds(cell,tours),chosen=ids.length===1?ids[0]:"";
   const currentTour=tours.find(t=>t.id===chosen);
   const preferred=currentTour?.preferred_vehicle_ids||[];
@@ -75,8 +75,8 @@ function FleetCellChoices({cell,dayIndex,col,tours,vehicles,dayUsage,busy,onChan
   const order=(a,b)=>{const x=preferred.indexOf(a.id),y=preferred.indexOf(b.id);return (x<0?99:x)-(y<0?99:y)||a.registration_plate.localeCompare(b.registration_plate,"de",{numeric:true});};
   const cars=vehicles.filter(v=>!v.archived_at&&!v.planning_category?.startsWith("Anhänger")).sort(order);
   const trailers=vehicles.filter(v=>!v.archived_at&&v.planning_category?.startsWith("Anhänger"));
-  const tourOption=t=><option key={t.id} value={t.id}>{tourLabel(t)+suffix(dayUsage.tours,t.id)}</option>;
-  const vehicleOption=v=><option key={v.id} value={v.id}>{v.registration_plate}{v.make?" · "+v.make:""}{preferred.includes(v.id)?" · bevorzugt":""}{suffix(dayUsage.vehicles,v.id)}</option>;
+  const tourOption=t=><option key={t.id} value={t.id}>{tourLabel(t)+(t.planned_start_time?" · "+formatPlannedStart(t.planned_start_time):"")+suffix(dayUsage.tours,t.id)}</option>;
+  const vehicleOption=v=><option key={v.id} value={v.id}>{v.registration_plate}{v.make?" · "+v.make:""}{preferred.includes(v.id)?" · bevorzugt":""}{v.required_license?(licenseMeetsRequirement(driver,v.required_license)?" · FS "+v.required_license:" · ⚠ FS "+v.required_license+" fehlt"):" · ⚠ FS offen"}{suffix(dayUsage.vehicles,v.id)}</option>;
   const disabledVehicle=busy||Boolean(cell.text.trim()&&isAbsenceOrFree(cell.text));
   return <div className="mt-1 grid gap-2 rounded-md border border-slate-400 bg-white p-2 text-left text-xs" onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();onClose();}}}>
     <label className="font-bold">Tour<select aria-label={"Tour "+day+" "+col.label} value={chosen} disabled={busy} onChange={e=>{if(e.target.value)onChange("tour",e.target.value);}} className={input+" mt-1 min-w-0"}>
@@ -266,7 +266,7 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
               {canEdit?<textarea aria-label={day+" "+col.label} value={cell.text} onChange={e=>cellUpdate(col.driver_id,di,"text",e.target.value)} onFocus={()=>setEditingCell(key)} onClick={()=>setEditingCell(key)} maxLength={350} disabled={busy} rows={2} placeholder={editing?"Tour oder Freitext":""} className="block w-full resize-y rounded border border-transparent bg-transparent p-2 text-center font-bold leading-tight text-black focus:border-blue-600 focus:outline-none"/>:<div className="flex min-h-[54px] items-center justify-center whitespace-pre-wrap p-2 text-center font-bold">{cell.text}</div>}
               {assignmentText(cell).slice(cell.text.trim().length).trim()&&<div className="whitespace-pre-wrap pb-1 text-center text-xs font-bold">{assignmentText(cell).slice(cell.text.trim().length).trim()}</div>}
               {cell.additional_vehicle_ids?.length>0&&<div className="text-center text-xs font-bold text-slate-600">Fahrzeuge: {cell.additional_vehicle_ids.map(id=>vehicles.find(v=>v.id===id)?.registration_plate||"unbekannt").join(" + ")}</div>}
-              {editing&&<FleetCellChoices cell={cell} dayIndex={di} col={col} tours={tours} vehicles={vehicles} dayUsage={dayUsage[di]} busy={busy} onChange={(field,value)=>cellUpdate(col.driver_id,di,field,value)} onClose={()=>setEditingCell(null)}/>}
+              {editing&&<FleetCellChoices cell={cell} dayIndex={di} col={col} driver={drivers.find(d=>d.id===col.driver_id)} tours={tours} vehicles={vehicles} dayUsage={dayUsage[di]} busy={busy} onChange={(field,value)=>cellUpdate(col.driver_id,di,field,value)} onClose={()=>setEditingCell(null)}/>}
             </td>})}{blankSlots(group).map(i=><td key={"blank"+i} aria-hidden="true" className="border border-black bg-white"/>)}</tr>)}</tbody>
         </table>
       </div>)}

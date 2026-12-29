@@ -1,0 +1,7 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {monthBounds,daysOfMonth,tripPayload,kmDiff,printRows} from "../src/fleet-logbook.js";
+test("Month selection handles December and leap years",()=>{assert.deepEqual(monthBounds("2026-12"),["2026-12-01","2027-01-01"]);assert.equal(daysOfMonth("2028-02").length,29);assert.equal(printRows("2026-12",[],true).length,31);});
+const v=[{id:"v",registration_plate:"TEST 123"}],d={trip_date:"2026-12-01",vehicle_id:"v",route:"Test",start_time:"06:30",end_time:"23:00",km_start:"100",km_end:"500"};
+test("Trip validates real date, vehicle, integer odometer and nondecreasing kilometres",()=>{const p=tripPayload(d,"d","2026-12",v);assert.equal(kmDiff(p),400);assert.equal(p.vehicle_label,"TEST 123");assert.throws(()=>tripPayload({...d,km_end:"99"},"d","2026-12",v));assert.throws(()=>tripPayload({...d,km_start:"1.5"},"d","2026-12",v));assert.throws(()=>tripPayload({...d,trip_date:"2026-12-32"},"d","2026-12",v));assert.throws(()=>tripPayload(d,"d","2026-12",[{...v[0],archived_at:"x"}]));});
+test("Missing real values stay missing and multiple trips on one day are preserved",()=>{const p=tripPayload({...d,km_start:"",km_end:""},"d","2026-12",v);assert.equal(kmDiff(p),null);assert.equal(printRows("2026-12",[d,{...d,start_time:"05:00"}])[0].start_time,"05:00");assert.equal(printRows("2026-12",[d,d]).length,2);});

@@ -13,6 +13,8 @@ import { FleetMasterData, FleetDriverLeave } from "./FleetMasterData.jsx";
 import { MonitorNavigation, MonitorOverview } from "./MonitorNavigation.jsx";
 import { getMonitorStartView, canOpenMonitorView } from "./monitor-navigation.js";
 import UserAdministration from "./UserAdministration.jsx";
+import FleetLogbook from "./FleetLogbook.jsx";
+import { groupWashRows, washItemIds, washGroupMove } from "./wash-plan.js";
 import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } from "./personnel-leave.js";
 import personnelFloorPlanUrl from "./assets/plan-waescherei-putzerei.jpg";
 import tvFloorPlanUrl from "./assets/tv-grundriss.jpg";
@@ -2115,16 +2117,15 @@ function App({ authenticatedPortal = false, permissions = null }) {
   }
 
   async function washCategory(order, category) {
-    const relatedIds = items
-      .filter((i) => i.order_id === order.id && i.category === category && !i.washed_at)
-      .map((i) => i.id);
-    if (!relatedIds.length) return;
-
+    const relatedIds=washItemIds(order,category,items,i=>isArticleEnabled(order.customer_number,i.subcategory));
+    if(!relatedIds.length)return;
+    if((order.orderIds?.length||0)>1&&!window.confirm(order.customer_name+": Alle "+order.orderIds.length+" offenen Aufträge in "+category+" gemeinsam als gewaschen markieren?"))return;
     const washedAt = new Date().toISOString();
     const { error } = await supabase
       .from("order_categories")
       .update({ washed_at: washedAt })
-      .in("id", relatedIds);
+      .in("id", relatedIds)
+      .is("washed_at",null);
 
     if (error) {
       alert("Waschstatus konnte nicht gespeichert werden: " + error.message);
@@ -2136,6 +2137,14 @@ function App({ authenticatedPortal = false, permissions = null }) {
   }
 
   async function moveOrder(order, direction, category = null) {
+    if(category){
+      const updates=washGroupMove(washRowsForCategory(category),order.groupKey,direction);
+      if(!updates.length)return;
+      const results=await Promise.all(updates.map(update=>supabase.from("orders").update({sort_order:update.sort_order}).in("id",update.ids)));
+      if(results.some(result=>result.error))alert("Sortierung konnte nicht vollständig gespeichert werden. Bitte erneut prüfen.");
+      loadAll();
+      return;
+    }
     const visibleOrders = category ? washRowsForCategory(category) : sortedOrders;
     const current = visibleOrders.findIndex((entry) => entry.id === order.id);
     const other = visibleOrders[current + direction];
@@ -2209,13 +2218,11 @@ function App({ authenticatedPortal = false, permissions = null }) {
   }, [sortedOrders, items]);
 
   function washRowsForCategory(category) {
-    return sortedOrders
-      .map((order) => {
-        const relevant = enabledItemsForOrder(order).filter((i) => i.category === category);
-        const open = order.status === "auf_tour" ? [] : relevant.filter((i) => !i.washed_at);
-        return { ...order, washTotal: relevant.length, washOpen: open.length, categories: getOrderCategories(order.id) };
-      })
-      .filter((row) => row.washOpen > 0);
+    return groupWashRows(sortedOrders.map(order=>{
+      const relevant=enabledItemsForOrder(order).filter(i=>i.category===category);
+      const open=["auf_tour","archiviert"].includes(order.status)?[]:relevant.filter(i=>!i.washed_at);
+      return {...order,washTotal:relevant.length,washOpen:open.length,openItemIds:open.map(i=>i.id),categories:getOrderCategories(order.id)};
+    }));
   }
 
   function washRowsForStreet(street) {
@@ -5123,7 +5130,7 @@ const tourColumns = Object.entries(
 
   function goToView(nextView) {
     if(externalAccessPortal&&!canOpenMonitorView(nextView,permissions))return;
-    if (["fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm"].includes(view) && nextView !== view && fleetUnsavedRef.current && !window.confirm("Ungespeicherte Fuhrparkänderungen verwerfen?")) return;
+    if (["fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrtenbuch"].includes(view) && nextView !== view && fleetUnsavedRef.current && !window.confirm("Ungespeicherte Fuhrparkänderungen verwerfen?")) return;
     if (takeoverMode && !["annahme", "station"].includes(nextView)) {
       setView("annahme");
       return;
@@ -5241,6 +5248,7 @@ const tourColumns = Object.entries(
             title={isPending ? "Nochmals antippen = rueckgaengig" : "Antippen = gewaschen"}
           >
             {row.customer_name}
+            {row.orderIds?.length>1&&<span className="ml-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-700">{row.orderIds.length} Aufträge</span>}
           </button>
           <div className={`${compact ? "min-w-[50px]" : "min-w-[72px]"} flex justify-end gap-1`}>
             {categoryIcons.map(({ cat, icon }) => (
@@ -6891,6 +6899,7 @@ const tourColumns = Object.entries(
         {view === "fahrerstamm" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetMasterData key="driver" client={supabase} kind="driver" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
         {view === "tourenstamm" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetMasterData key="tour" client={supabase} kind="tour" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
         {view === "fahrerurlaub" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetDriverLeave client={supabase} />}
+        {view === "fahrtenbuch" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetLogbook client={supabase} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
 
         {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
         {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}
@@ -7066,7 +7075,7 @@ const tourColumns = Object.entries(
                   <div className="grid gap-2">
                     {rows.map((row, index) => (
                       <WashCard
-                        key={`${row.id}-${cat}`}
+                        key={`${row.groupKey}-${cat}`}
                         row={row}
                         category={cat}
                         compact={fixedView}
