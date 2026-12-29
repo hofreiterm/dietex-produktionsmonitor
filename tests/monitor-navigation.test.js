@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MONITOR_GROUPS, OVERVIEW_VIEW, getMonitorGroup, getMonitorStartView } from "../src/monitor-navigation.js";
 
 test("Every existing interactive menu item remains reachable once", () => {
-  const expected = ["annahme", "waschplan", "monitor", "stammdaten", "leitung", "personalplanung", "personalmonitor", "urlaubsliste", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "fuhrpark"];
+  const expected = ["annahme", "waschplan", "monitor", "stammdaten", "leitung", "personalplanung", "personalmonitor", "urlaubsliste", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub"];
   const items = MONITOR_GROUPS.flatMap((group) => group.items);
   assert.deepEqual(items.map((item) => item.key).sort(), expected.sort());
   assert.equal(new Set(items.map((item) => item.key)).size, items.length);
@@ -25,7 +25,7 @@ test("Overview is the default only in the authenticated interactive application"
 });
 
 test("Explicit links including old kiosk and personnel routes keep their requested view", () => {
-  for (const view of ["uebernahme", "annahme", "monitor", "station", "waschplan", "touren", "expedit", "personaldisplay", "urlaubsliste", "personalplanung", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "uebersicht", "fuhrpark"]) {
+  for (const view of ["uebernahme", "annahme", "monitor", "station", "waschplan", "touren", "expedit", "personaldisplay", "urlaubsliste", "personalplanung", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "uebersicht", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub"]) {
     for (const authenticated of [true, false]) {
       assert.equal(getMonitorStartView(new URLSearchParams("view=" + view), authenticated), view);
     }
@@ -33,3 +33,5 @@ test("Explicit links including old kiosk and personnel routes keep their request
 });
 
 test("Fleet owns its separate main area",()=>{assert.equal(getMonitorGroup("fuhrpark").key,"bereich-fuhrpark");assert.equal(getMonitorGroup("stammdaten").key,"bereich-verwaltung");});
+
+test("Weekly planning is under fleet",()=>assert.equal(getMonitorGroup("wochenplanung").key,"bereich-fuhrpark"));

@@ -62,9 +62,9 @@ export function useLeaveAccess(client, enabled) {
   return userId && permission?.userId === userId ? permission : { state: "loading" };
 }
 
-export function useLeaveRows(client, userId, from, to, revision, autoRefresh = true) {
+export function useLeaveRows(client, userId, from, to, revision, autoRefresh = true, leaveTable = table) {
   const [snapshot, setSnapshot] = useState(null);
-  const key = userId && from && to ? JSON.stringify([userId, from, to, revision]) : null;
+  const key = userId && from && to ? JSON.stringify([userId, from, to, revision, leaveTable]) : null;
   useEffect(() => {
     if (!key) {
       setSnapshot(null);
@@ -78,7 +78,7 @@ export function useLeaveRows(client, userId, from, to, revision, autoRefresh = t
       const rows = [];
       try {
         for (let offset = 0; active; offset += 500) {
-          const { data, error } = await client.from(table).select("day,department,employee_name,status,assigned_by_planning")
+          const { data, error } = await client.from(leaveTable).select("day,department,employee_name,status,assigned_by_planning")
             .gte("day", from).lte("day", to).order("day").order("department").order("employee_name")
             .range(offset, offset + 499);
           if (error) throw error;
@@ -101,13 +101,13 @@ export function useLeaveRows(client, userId, from, to, revision, autoRefresh = t
       if (interval !== null) window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
-  }, [client, key, from, to, autoRefresh]);
+  }, [client, key, from, to, autoRefresh, leaveTable]);
   return snapshot?.key === key && key ? snapshot : { rows: emptyRows, state: key ? "loading" : "idle" };
 }
 
 export default function PersonnelLeave({
   client, access, employeesByDept, removedEmployees = emptyRows, directoryReady = true, onRemoveEmployee,
-  today, revision, onChange, portalHref,
+  today, revision, onChange, portalHref, departments = LEAVE_DEPARTMENTS, leaveTable = table, allowWorkbookImport = true,
 }) {
   const [firstVisible, setFirstVisible] = useState(() => {
     const year = Math.max(calendarYears[0], Math.min(calendarYears.at(-1), Number(today.slice(0, 4))));
@@ -144,9 +144,9 @@ export default function PersonnelLeave({
   const days = calendarDays.slice(renderStart, renderEnd);
   const userId = access.state === "allowed" ? access.userId : null;
   const copiedDays = copiedSelection && copiedSelection.userId === userId ? copiedSelection.days : null;
-  const data = useLeaveRows(client, userId, calendarDays[0].day, calendarDays.at(-1).day, revision);
+  const data = useLeaveRows(client, userId, calendarDays[0].day, calendarDays.at(-1).day, revision, true, leaveTable);
   const reportData = useLeaveRows(client, reportRange ? userId : null, reportRange?.from, reportRange?.to,
-    `${revision}:${reportRange?.request ?? 0}`, false);
+    `${revision}:${reportRange?.request ?? 0}`, false, leaveTable);
   const loadReportRange = (range) => setReportRange((prev) => ({ ...range, request: (prev?.request ?? 0) + 1 }));
   useLayoutEffect(() => {
     const container = calendar.current;
@@ -201,8 +201,8 @@ export default function PersonnelLeave({
     document.addEventListener("fullscreenchange", updateFullscreen);
     return () => document.removeEventListener("fullscreenchange", updateFullscreen);
   }, []);
-  const directory = useMemo(() => Object.entries(LEAVE_DEPARTMENTS).flatMap(([dept]) => (employeesByDept[dept] || [])
-    .map(({ name }) => ({ department: dept, employee_name: name }))), [employeesByDept]);
+  const directory = useMemo(() => Object.entries(departments).flatMap(([dept]) => (employeesByDept[dept] || [])
+    .map(({ name }) => ({ department: dept, employee_name: name }))), [employeesByDept, departments]);
   const identities = useMemo(() => new Set(directory.map((row) => leaveIdentity(row.department, row.employee_name))), [directory]);
   const removedIdentities = useMemo(() => new Set(removedEmployees.map((row) => leaveIdentity(row.department, row.employee_name))), [removedEmployees]);
   const grid = useMemo(() => {
@@ -227,7 +227,7 @@ export default function PersonnelLeave({
     }
     return false;
   }), [grid, identities, removedIdentities, department, onlyWithLeave, monthKey, lastMonthKey, edit?.id, dragRange?.id]);
-  const groupCount = department === "all" ? 2 : 1;
+  const groupCount = department === "all" ? Object.keys(departments).length : 1;
   const rowHeight = calendarHeight === null ? 16
     : Math.max(12, Math.min(18, Math.floor((calendarHeight - 34) / (visibleEmployees.length + groupCount))));
 
@@ -348,10 +348,10 @@ export default function PersonnelLeave({
     setBusy(true);
     try {
       const { error } = status
-        ? await client.from(table).upsert(range.map((day) => ({
+        ? await client.from(leaveTable).upsert(range.map((day) => ({
           department: edit.department, employee_name: edit.employee_name, day, ...leaveCalendarValues(status),
         })), { onConflict: "day,department,employee_name" })
-        : await client.from(table).delete().eq("department", edit.department).eq("employee_name", edit.employee_name)
+        : await client.from(leaveTable).delete().eq("department", edit.department).eq("employee_name", edit.employee_name)
           .in("day", range);
       if (error) throw error;
       onChange();
@@ -401,13 +401,13 @@ export default function PersonnelLeave({
       ? [{ day, ...leaveCalendarValues(copiedDays[index]), department: edit.department, employee_name: edit.employee_name }] : []);
     setBusy(true);
     try {
-      const { data: occupied, error: checkError } = await client.from(table).select("day")
+      const { data: occupied, error: checkError } = await client.from(leaveTable).select("day")
         .eq("department", edit.department).eq("employee_name", edit.employee_name)
         .gte("day", destination[0].day).lte("day", destination.at(-1).day)
         .order("day").range(0, 0);
       if (checkError) throw checkError;
       if (occupied.length) return result("Der Zielzeitraum ist nicht leer. Bestehende Einträge bleiben unverändert.", true);
-      const { count, error } = await client.from(table).upsert(entries, {
+      const { count, error } = await client.from(leaveTable).upsert(entries, {
         onConflict: "day,department,employee_name", ignoreDuplicates: true, count: "exact",
       });
       if (error) throw error;
@@ -441,10 +441,10 @@ export default function PersonnelLeave({
 
   const removeEmployee = async (id, person) => {
     if (busy || !directoryReady || identities.has(id) || !onRemoveEmployee) return;
-    if (!window.confirm(`${person.employee_name} aus der Urlaubsliste löschen? Alle Abwesenheitseinträge dieser Person in ${LEAVE_DEPARTMENTS[person.department]} werden dauerhaft gelöscht.`)) return;
+    if (!window.confirm(`${person.employee_name} aus der Urlaubsliste löschen? Alle Abwesenheitseinträge dieser Person in ${departments[person.department]} werden dauerhaft gelöscht.`)) return;
     setBusy(true);
     try {
-      const { error } = await client.from(table).delete()
+      const { error } = await client.from(leaveTable).delete()
         .eq("department", person.department).eq("employee_name", person.employee_name);
       if (error) throw error;
       onRemoveEmployee(person);
@@ -504,7 +504,7 @@ export default function PersonnelLeave({
     }
     setBusy(true);
     try {
-      const { count, error } = await client.from(table).upsert([...entries.values()], {
+      const { count, error } = await client.from(leaveTable).upsert([...entries.values()], {
         onConflict: "day,department,employee_name", ignoreDuplicates: true, count: "exact",
       });
       if (error) throw error;
@@ -543,17 +543,17 @@ export default function PersonnelLeave({
           ))}
         </select>
         <select aria-label="Bereich" className={control} disabled={busy} value={department} onChange={(event) => { setDepartment(event.target.value); setEdit(null); }}>
-          <option value="all">Beide Bereiche</option>
-          {Object.entries(LEAVE_DEPARTMENTS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          <option value="all">{Object.keys(departments).length > 1 ? "Beide Bereiche" : "Fahrer"}</option>
+          {Object.entries(departments).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
         <label className="flex items-center gap-1.5 text-sm">
           <input type="checkbox" disabled={busy} checked={onlyWithLeave} onChange={(event) => { setOnlyWithLeave(event.target.checked); setEdit(null); }} />
           Nur mit Eintrag
         </label>
-        <label className={`relative inline-flex cursor-pointer items-center gap-2 ${control}`}>
+        {allowWorkbookImport && <label className={`relative inline-flex cursor-pointer items-center gap-2 ${control}`}>
           <FileUp size={16} aria-hidden="true" /> Excel importieren
           <input disabled={busy} type="file" accept=".xlsx" multiple className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={openImport} />
-        </label>
+        </label>}
         <button type="button" disabled={busy} className={`inline-flex items-center gap-2 font-bold ${control}`}
           onClick={() => loadReportRange(previousLeaveWeek())}>
           <FileText size={16} aria-hidden="true" /> Wochenbericht
@@ -567,7 +567,7 @@ export default function PersonnelLeave({
           </button>
         )}
       </header>
-      {reportRange && <PersonnelLeaveReport range={reportRange} data={reportData} directory={directory}
+      {reportRange && <PersonnelLeaveReport range={reportRange} data={reportData} directory={directory} departments={departments}
         onChangeRange={loadReportRange} onClose={() => setReportRange(null)} />}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {Object.entries(LEAVE_CALENDAR_TYPES).map(([key, type]) => (
@@ -579,7 +579,7 @@ export default function PersonnelLeave({
       {edit && (
         <form className="flex flex-wrap items-end gap-2 border-y bg-white p-3" onSubmit={saveRange} onKeyDown={handleCalendarShortcut}>
           <strong className="mr-auto self-center text-sm">
-            {edit.employee_name} · {LEAVE_DEPARTMENTS[edit.department]} · {selectedDates.size} {selectedDates.size === 1 ? "Tag" : "Tage"}
+            {edit.employee_name} · {departments[edit.department]} · {selectedDates.size} {selectedDates.size === 1 ? "Tag" : "Tage"}
           </strong>
           <label className="grid gap-1 text-xs">Von<input className={control} disabled={busy || nonContiguous} required type="date" value={nonContiguous ? "" : edit.from} onChange={(e) => setEdit({ ...edit, dates: null, from: e.target.value })} /></label>
           <label className="grid gap-1 text-xs">Bis<input className={control} disabled={busy || nonContiguous} required type="date" value={nonContiguous ? "" : edit.to} onChange={(e) => setEdit({ ...edit, dates: null, to: e.target.value })} /></label>
@@ -608,7 +608,7 @@ export default function PersonnelLeave({
             <div className="grid max-h-64 gap-1 overflow-y-auto">
               {[...preview.unresolved].map(([id, row]) => (
                 <label key={id} className="flex flex-wrap items-center justify-between gap-2 border-b pb-1 text-sm">
-                  {row.employee_name} · {LEAVE_DEPARTMENTS[row.department]}
+                  {row.employee_name} · {departments[row.department]}
                   <select disabled={busy} className={control} value={preview.mapped[id] || ""} onChange={(event) => {
                     const value = event.target.value;
                     setPreview((prev) => ({ ...prev, mapped: { ...prev.mapped, [id]: value } }));
@@ -666,7 +666,7 @@ export default function PersonnelLeave({
               </tr>
             </thead>
             <tbody>
-              {Object.entries(LEAVE_DEPARTMENTS).filter(([key]) => department === "all" || department === key).map(([key, label]) => (
+              {Object.entries(departments).filter(([key]) => department === "all" || department === key).map(([key, label]) => (
                 <React.Fragment key={key}>
                   <tr className="h-6 md:h-[var(--leave-row-height)]"><th scope="rowgroup" className={`sticky left-0 bg-slate-200 px-2 py-0 text-left ${rowDivider}`}>{label}</th>
                     {renderStart > 0 && <td aria-hidden="true" className={`bg-slate-200 p-0 ${rowDivider}`} />}

@@ -46,7 +46,13 @@ export const MONITOR_GROUPS = [
     key: "bereich-fuhrpark",
     label: "Fuhrpark",
     icon: "truck",
-    items: [{ key: "fuhrpark", label: "Fuhrparkübersicht" }],
+    items: [
+      { key: "fuhrpark", label: "Fuhrparkübersicht" },
+      { key: "wochenplanung", label: "Wocheneinteilung" },
+      { key: "fahrerstamm", label: "Mitarbeiterstamm" },
+      { key: "tourenstamm", label: "Tourenstamm" },
+      { key: "fahrerurlaub", label: "Urlaubsliste Fahrer" },
+    ],
   },
 ];
 

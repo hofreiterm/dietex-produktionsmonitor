@@ -8,6 +8,8 @@ import * as XLSX from "xlsx";
 import PersonnelLeave, { useLeaveAccess, useLeaveRows } from "./PersonnelLeave.jsx";
 import Warenverfolgung from "./Warenverfolgung.jsx";
 import FleetOverview from "./FleetOverview.jsx";
+import FleetWeekPlanner from "./FleetWeekPlanner.jsx";
+import { FleetMasterData, FleetDriverLeave } from "./FleetMasterData.jsx";
 import { MonitorNavigation, MonitorOverview } from "./MonitorNavigation.jsx";
 import { getMonitorStartView } from "./monitor-navigation.js";
 import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } from "./personnel-leave.js";
@@ -5119,7 +5121,7 @@ const tourColumns = Object.entries(
   }
 
   function goToView(nextView) {
-    if (view === "fuhrpark" && nextView !== "fuhrpark" && fleetUnsavedRef.current && !window.confirm("Ungespeicherte Fuhrparkänderungen verwerfen?")) return;
+    if (["fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm"].includes(view) && nextView !== view && fleetUnsavedRef.current && !window.confirm("Ungespeicherte Fuhrparkänderungen verwerfen?")) return;
     if (takeoverMode && !["annahme", "station"].includes(nextView)) {
       setView("annahme");
       return;
@@ -6879,6 +6881,10 @@ const tourColumns = Object.entries(
         )}
 
         {view === "fuhrpark" && !fixedView && externalAccessPortal && <FleetOverview client={supabase} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "wochenplanung" && !fixedView && externalAccessPortal && <FleetWeekPlanner client={supabase} onNavigate={goToView} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "fahrerstamm" && !fixedView && externalAccessPortal && <FleetMasterData key="driver" client={supabase} kind="driver" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "tourenstamm" && !fixedView && externalAccessPortal && <FleetMasterData key="tour" client={supabase} kind="tour" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "fahrerurlaub" && !fixedView && externalAccessPortal && <FleetDriverLeave client={supabase} />}
 
         {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
         {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}

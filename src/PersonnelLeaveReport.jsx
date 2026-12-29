@@ -44,10 +44,10 @@ function dateLabels(dates, includeYear) {
   return labels;
 }
 
-function groupAbsences(rows) {
+function groupAbsences(rows, departments = LEAVE_DEPARTMENTS) {
   const groups = new Map();
   for (const { department, employee_name, status, day } of rows) {
-    if (!Object.hasOwn(LEAVE_TYPES, status) || !Object.hasOwn(LEAVE_DEPARTMENTS, department)) continue;
+    if (!Object.hasOwn(LEAVE_TYPES, status) || !Object.hasOwn(departments, department)) continue;
     const key = JSON.stringify([department, employee_name, status]);
     if (!groups.has(key)) groups.set(key, { key, department, employee_name, status, dates: new Set() });
     groups.get(key).dates.add(day);
@@ -86,7 +86,7 @@ function wrapDates(ctx, days, width) {
   return lines;
 }
 
-function downloadReport(range, period, rows, countMode) {
+function downloadReport(range, period, rows, countMode, departments = LEAVE_DEPARTMENTS) {
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const canvas = document.createElement("canvas");
   canvas.width = 1120;
@@ -135,7 +135,7 @@ function downloadReport(range, period, rows, countMode) {
       ctx.fillStyle = i % 2 ? "#f8fafc" : "#ffffff";
       ctx.fillRect(58, y, 1004, height);
       ctx.fillStyle = "#0f172a";
-      const values = [LEAVE_DEPARTMENTS[row.department], row.employee_name,
+      const values = [departments[row.department], row.employee_name,
         ...(countMode ? countColumns.map(({ key }) => String(row.counts[key])) : [LEAVE_TYPES[row.status].label])];
       values.forEach((value, col) => ctx.fillText(value, columns[col].x, y + 26, columns[col].width));
       if (!countMode) lines.forEach((line, index) => ctx.fillText(line, columns[3].x, y + 26 + lineHeight * index, columns[3].width));
@@ -149,7 +149,7 @@ function downloadReport(range, period, rows, countMode) {
   pdf.save(`dietex-${countMode ? "tagesanzahl" : "abwesenheiten"}-${range.from}-bis-${range.to}.pdf`);
 }
 
-export default function PersonnelLeaveReport({ range, data, directory, onChangeRange, onClose }) {
+export default function PersonnelLeaveReport({ range, data, directory, onChangeRange, onClose, departments = LEAVE_DEPARTMENTS }) {
   const dialog = useRef(null);
   const [draft, setDraft] = useState(() => ({ from: range.from, to: range.to }));
   const [rangeError, setRangeError] = useState("");
@@ -160,16 +160,16 @@ export default function PersonnelLeaveReport({ range, data, directory, onChangeR
   const employees = useMemo(() => {
     const people = new Map();
     for (const person of [...directory, ...data.rows, ...(employee ? [employee] : [])]) {
-      if (Object.hasOwn(LEAVE_DEPARTMENTS, person.department)) {
+      if (Object.hasOwn(departments, person.department)) {
         people.set(personKey(person), { department: person.department, employee_name: person.employee_name });
       }
     }
     return people;
-  }, [directory, data.rows, employee]);
+  }, [directory, data.rows, employee, departments]);
   const sortedEmployees = useMemo(() => [...employees.values()].sort(sortPeople), [employees]);
   const groups = useMemo(() => groupAbsences(employee
     ? data.rows.filter((row) => row.department === employee.department && row.employee_name === employee.employee_name)
-    : data.rows), [data.rows, employee]);
+    : data.rows, departments), [data.rows, employee, departments]);
   const absences = useMemo(() => groups.filter((row) => confirmedStatuses.includes(row.status))
     .sort((a, b) => sortPeople(a, b) || confirmedStatuses.indexOf(a.status) - confirmedStatuses.indexOf(b.status))
     .map(({ dates, ...row }) => ({ ...row, days: dateLabels(dates, includeYear) })), [groups, includeYear]);
@@ -198,7 +198,7 @@ export default function PersonnelLeaveReport({ range, data, directory, onChangeR
         </div>
         <button type="button" disabled={data.state !== "ready" || draftChanged} className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm font-bold disabled:opacity-50"
           onClick={() => {
-            try { downloadReport(range, period, countMode ? counts : absences, countMode); setExportError(false); }
+            try { downloadReport(range, period, countMode ? counts : absences, countMode, departments); setExportError(false); }
             catch { setExportError(true); }
           }}>
           <Download size={16} aria-hidden="true" /> PDF herunterladen
@@ -228,7 +228,7 @@ export default function PersonnelLeaveReport({ range, data, directory, onChangeR
             value={employee ? personKey(employee) : ""}
             onChange={(event) => { setEmployee(employees.get(event.target.value) || null); setExportError(false); }}>
             <option value="">Alle Mitarbeiter</option>
-            {Object.entries(LEAVE_DEPARTMENTS).map(([department, label]) => (
+            {Object.entries(departments).map(([department, label]) => (
               <optgroup key={department} label={label}>
                 {sortedEmployees.filter((person) => person.department === department).map((person) => (
                   <option key={personKey(person)} value={personKey(person)}>{person.employee_name}</option>
@@ -263,7 +263,7 @@ export default function PersonnelLeaveReport({ range, data, directory, onChangeR
               <tbody>
                 {counts.map((row) => (
                   <tr key={row.key} className="border-b border-slate-200">
-                    <td className="px-2 py-2">{LEAVE_DEPARTMENTS[row.department]}</td>
+                    <td className="px-2 py-2">{departments[row.department]}</td>
                     <th scope="row" className="px-2 py-2">{row.employee_name}</th>
                     {countColumns.map(({ key }) => (
                       <td key={key} className={`px-2 py-2 text-right tabular-nums ${key === "confirmed" ? "bg-slate-50 font-black" : ""}`}>{row.counts[key]}</td>
@@ -286,7 +286,7 @@ export default function PersonnelLeaveReport({ range, data, directory, onChangeR
             <tbody>
               {absences.map((row) => (
                 <tr key={row.key} className="border-b border-slate-200">
-                  <td className="px-3 py-2">{LEAVE_DEPARTMENTS[row.department]}</td>
+                  <td className="px-3 py-2">{departments[row.department]}</td>
                   <th scope="row" className="px-3 py-2">{row.employee_name}</th>
                   <td className="px-3 py-2">{LEAVE_TYPES[row.status].label}</td>
                   <td className="px-3 py-2 tabular-nums">{row.days.join(", ")}</td>
