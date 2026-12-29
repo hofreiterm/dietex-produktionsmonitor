@@ -11,7 +11,8 @@ import FleetOverview from "./FleetOverview.jsx";
 import FleetWeekPlanner from "./FleetWeekPlanner.jsx";
 import { FleetMasterData, FleetDriverLeave } from "./FleetMasterData.jsx";
 import { MonitorNavigation, MonitorOverview } from "./MonitorNavigation.jsx";
-import { getMonitorStartView } from "./monitor-navigation.js";
+import { getMonitorStartView, canOpenMonitorView } from "./monitor-navigation.js";
+import UserAdministration from "./UserAdministration.jsx";
 import { LEAVE_DEPARTMENTS, LEAVE_TYPES, leaveIdentity, mergeLeaveStatuses } from "./personnel-leave.js";
 import personnelFloorPlanUrl from "./assets/plan-waescherei-putzerei.jpg";
 import tvFloorPlanUrl from "./assets/tv-grundriss.jpg";
@@ -904,7 +905,7 @@ function parsePersonnelVoiceDate(value, referenceDateKey) {
   return personnelVoiceDateKey(year, month, day);
 }
 
-function App({ authenticatedPortal = false }) {
+function App({ authenticatedPortal = false, permissions = null }) {
   const params = new URLSearchParams(window.location.search);
   const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
   const personnelDisplayPathMatch = pathname.match(/^\/personaldisplay(?:\/(07-12|12-15|15-schluss))?$/);
@@ -5121,6 +5122,7 @@ const tourColumns = Object.entries(
   }
 
   function goToView(nextView) {
+    if(externalAccessPortal&&!canOpenMonitorView(nextView,permissions))return;
     if (["fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm"].includes(view) && nextView !== view && fleetUnsavedRef.current && !window.confirm("Ungespeicherte Fuhrparkänderungen verwerfen?")) return;
     if (takeoverMode && !["annahme", "station"].includes(nextView)) {
       setView("annahme");
@@ -6866,6 +6868,7 @@ const tourColumns = Object.entries(
             </nav>
           ) : (
             <MonitorNavigation
+              permissions={permissions}
               view={view}
               onNavigate={goToView}
               onOpenCare={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}
@@ -6874,24 +6877,27 @@ const tourColumns = Object.entries(
         )}
         {!fixedView && !takeoverMode && !expeditMode && (
           <MonitorOverview
+            permissions={permissions}
             view={view}
             onNavigate={goToView}
             onOpenCare={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}
           />
         )}
 
-        {view === "fuhrpark" && !fixedView && externalAccessPortal && <FleetOverview client={supabase} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
-        {view === "wochenplanung" && !fixedView && externalAccessPortal && <FleetWeekPlanner client={supabase} onNavigate={goToView} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
-        {view === "fahrerstamm" && !fixedView && externalAccessPortal && <FleetMasterData key="driver" client={supabase} kind="driver" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
-        {view === "tourenstamm" && !fixedView && externalAccessPortal && <FleetMasterData key="tour" client={supabase} kind="tour" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
-        {view === "fahrerurlaub" && !fixedView && externalAccessPortal && <FleetDriverLeave client={supabase} />}
+        {view === "benutzerverwaltung" && !fixedView && externalAccessPortal && permissions?.admin && <UserAdministration client={supabase} />}
+        {!fixedView && externalAccessPortal && !canOpenMonitorView(view,permissions) && <div role="alert" className="rounded-xl border bg-white p-5"><h2 className="text-xl font-black">Kein Zugriff</h2><p className="mt-2 text-slate-600">Dieses Konto ist für diesen Bereich noch nicht freigeschaltet. Bitte an die Verwaltung wenden.</p><Button className="mt-3" onClick={()=>goToView("uebersicht")}>Zur Übersicht</Button></div>}
+        {view === "fuhrpark" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetOverview client={supabase} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "wochenplanung" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetWeekPlanner client={supabase} onNavigate={goToView} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "fahrerstamm" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetMasterData key="driver" client={supabase} kind="driver" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "tourenstamm" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetMasterData key="tour" client={supabase} kind="tour" onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
+        {view === "fahrerurlaub" && !fixedView && externalAccessPortal && canOpenMonitorView(view,permissions) && <FleetDriverLeave client={supabase} />}
 
         {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
         {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}
         {view === "bearbeitungsvorschau" && !fixedView && <Warenverfolgung client={supabase} mode="forecast" key="forecast" />}
         {view === "interneverrechnung" && !fixedView && <Warenverfolgung client={supabase} mode="billing" key="billing" />}
 
-        {view === "urlaubsliste" && !fixedView && (
+        {view === "urlaubsliste" && !fixedView && (!externalAccessPortal||canOpenMonitorView(view,permissions)) && (
           <PersonnelLeave
             client={supabase}
             access={leaveAccess}
@@ -8086,10 +8092,26 @@ function ExternalAccessPortal() {
     let active = true;
     if (!userId) { setPermission({userId:null,state:"loading"}); return () => {active=false;}; }
     setPermission({userId,state:"loading"});
-    supabase.from("warenverfolgung_viewers").select("user_id").eq("user_id",userId).maybeSingle()
-      .then(({data,error}) => {if(active)setPermission({userId,state:error?"error":data?"allowed":"denied"});})
-      .catch(()=>{if(active)setPermission({userId,state:"error"});});
-    return () => {active=false;};
+    let running=false;
+    const check=async(initial=false)=>{
+      if(running||!active)return;
+      running=true;
+      try{
+        const tables=["warenverfolgung_viewers","monitor_user_admins","fleet_viewers","fleet_editors","personnel_leave_editors","warenverfolgung_tourplan_bearbeiter"];
+        const results=await Promise.all(tables.map(table=>supabase.from(table).select("user_id").eq("user_id",userId).maybeSingle()));
+        if(!active)return;
+        if(results[0].error){if(initial)setPermission({userId,state:"error"});return;}
+        const flags=results.map(result=>!result.error&&Boolean(result.data));
+        setPermission({userId,state:flags[0]?"allowed":"denied",admin:flags[1],fleetRead:flags[2],fleetEdit:flags[3],leave:flags[4],tourplan:flags[5]});
+      }catch{if(active&&initial)setPermission({userId,state:"error"});}
+      finally{running=false;}
+    };
+    check(true);
+    const refresh=()=>{if(document.visibilityState!=="hidden")check();};
+    window.addEventListener("focus",refresh);
+    document.addEventListener("visibilitychange",refresh);
+    const timer=window.setInterval(refresh,60000);
+    return ()=>{active=false;window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);window.clearInterval(timer);};
   }, [userId]);
   const allowed = !!userId && permission.userId === userId && permission.state === "allowed";
   useEffect(()=>{ if(allowed&&!recoveryMode&&requestedCare)window.location.replace("/pflegehilfe"); },[allowed,recoveryMode,requestedCare]);
@@ -8203,7 +8225,7 @@ function ExternalAccessPortal() {
     );
   }
 
-  if (allowed) return requestedCare?<div className="p-6">Pflegehilfe wird geöffnet …</div>:<App authenticatedPortal />;
+  if (allowed) return requestedCare?<div className="p-6">Pflegehilfe wird geöffnet …</div>:<App authenticatedPortal permissions={permission} />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-900">

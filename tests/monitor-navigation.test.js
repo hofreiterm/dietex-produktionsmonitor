@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MONITOR_GROUPS, OVERVIEW_VIEW, getMonitorGroup, getMonitorStartView } from "../src/monitor-navigation.js";
+import { MONITOR_GROUPS, OVERVIEW_VIEW, getMonitorGroup, getMonitorStartView, getVisibleMonitorGroups, canOpenMonitorView } from "../src/monitor-navigation.js";
 
 test("Every existing interactive menu item remains reachable once", () => {
-  const expected = ["annahme", "waschplan", "monitor", "stammdaten", "leitung", "personalplanung", "personalmonitor", "urlaubsliste", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub"];
+  const expected = ["annahme", "waschplan", "monitor", "stammdaten", "leitung", "personalplanung", "personalmonitor", "urlaubsliste", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub","benutzerverwaltung"];
   const items = MONITOR_GROUPS.flatMap((group) => group.items);
   assert.deepEqual(items.map((item) => item.key).sort(), expected.sort());
   assert.equal(new Set(items.map((item) => item.key)).size, items.length);
@@ -35,3 +35,15 @@ test("Explicit links including old kiosk and personnel routes keep their request
 test("Fleet owns its separate main area",()=>{assert.equal(getMonitorGroup("fuhrpark").key,"bereich-fuhrpark");assert.equal(getMonitorGroup("stammdaten").key,"bereich-verwaltung");});
 
 test("Weekly planning is under fleet",()=>assert.equal(getMonitorGroup("wochenplanung").key,"bereich-fuhrpark"));
+
+test("Administrative navigation only appears with a real administrator permission",()=>{
+  const keys=p=>getVisibleMonitorGroups(p).flatMap(g=>g.items.map(i=>i.key));
+  assert.equal(keys({admin:false,fleetRead:false,leave:false}).includes("benutzerverwaltung"),false);
+  assert.equal(keys({admin:true,fleetRead:true,fleetEdit:true,leave:true}).includes("benutzerverwaltung"),true);
+  assert.equal(keys({admin:false,fleetRead:true,fleetEdit:false,leave:true}).includes("fahrerurlaub"),false);
+  assert.equal(keys({admin:false,fleetRead:false,leave:true}).includes("fuhrpark"),false);
+  assert.equal(canOpenMonitorView("benutzerverwaltung",null),false);
+  assert.equal(canOpenMonitorView("wochenplanung",{fleetRead:true}),true);
+  assert.equal(canOpenMonitorView("annahme",null),true);
+  assert.equal(canOpenMonitorView("waschplan",null),true);
+});
