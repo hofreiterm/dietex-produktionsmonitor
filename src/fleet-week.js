@@ -36,6 +36,7 @@ export function validatePlan(doc) {
     seen.add(col.driver_id);
     for(const cell of col.days){
       if(!cell||typeof cell.text!=="string"||cell.text.length>350||!(cell.vehicle_id===null||uuidPattern.test(cell.vehicle_id||""))||!(cell.vehicle_label===null||(typeof cell.vehicle_label==="string"&&cell.vehicle_label.length<=80))||Boolean(cell.vehicle_id)!==Boolean(cell.vehicle_label))throw new Error("Ungültige Tourenzelle.");
+      if(cell.additional_vehicle_ids!==undefined&&(!Array.isArray(cell.additional_vehicle_ids)||!cell.additional_vehicle_ids.every(id=>uuidPattern.test(id))||new Set(cell.additional_vehicle_ids).size!==cell.additional_vehicle_ids.length))throw new Error("Ungültige zusätzliche Fahrzeugzuordnung.");
       if(cell.tour_ids!==undefined&&(!Array.isArray(cell.tour_ids)||!cell.tour_ids.every(id=>uuidPattern.test(id))||new Set(cell.tour_ids).size!==cell.tour_ids.length))throw new Error("Ungültige Tourenzuordnung.");
       if((cell.trailer_id!=null&&!uuidPattern.test(cell.trailer_id))||Boolean(cell.trailer_id)!==Boolean(cell.trailer_label)||(cell.trailer_label!=null&&(typeof cell.trailer_label!=="string"||cell.trailer_label.length>80)))throw new Error("Ungültige Anhängerzuordnung.");
     }
@@ -45,7 +46,7 @@ export function validatePlan(doc) {
 export function blocks(columns, size=4){const result=[];for(let i=0;i<columns.length;i+=size)result.push(columns.slice(i,i+size));return result;}
 export function dayTone(text){
   const value=String(text||"").trim().toLowerCase();
-  if(["frei","feiertag","urlaub","krank","krankenstand","za","sonstiges"].includes(value))return "absence";
+  if(["frei","feiertag","urlaub","krank","krankenstand","za","sonstiges","urlaub angefragt"].includes(value))return "absence";
   if(value==="auf abruf"||value==="?")return "attention";
   return "normal";
 }
@@ -56,18 +57,32 @@ export function assignmentText(cell) {
   const hasVehicle=cell.vehicle_label&&((number&&number===shorthand)||text.toLowerCase().includes(cell.vehicle_label.toLowerCase()));
   return [text,cell.vehicle_label&&!hasVehicle?"Fzg: "+cell.vehicle_label:null,cell.trailer_label?"Anhänger: "+cell.trailer_label:null].filter(Boolean).join("\n");
 }
-export function findVehicle(text,vehicles){
-  const code=String(text||"").match(/\(\s*(?:bus\s+)?(\d{3})\s*\)/i)?.[1];
-  if(!code)return null;
-  const matches=vehicles.filter(v=>!v.archived_at&&v.registration_plate.match(/\d+/)?.[0]===code);
-  return matches.length===1?matches[0]:null;
+export function vehicleReferenceCodes(text){
+  return [...new Set([...String(text||"").matchAll(/\(([^()]*)\)/g)].flatMap(m=>[...m[1].matchAll(/\b(\d{3})\b/g)].map(n=>n[1])))];
 }
-export function vehicleConflicts(plan){
+export function findMentionedVehicles(text,vehicles){
+  return vehicleReferenceCodes(text).flatMap(code=>{
+    const matches=vehicles.filter(v=>!v.archived_at&&v.registration_plate.match(/\d+/)?.[0]===code);
+    return matches.length===1?matches:[];
+  });
+}
+export function findVehicle(text,vehicles){
+  const codes=vehicleReferenceCodes(text),matches=findMentionedVehicles(text,vehicles);
+  return codes.length===1&&matches.length===1?matches[0]:null;
+}
+export function cellVehicleIds(cell){return [...new Set([cell.vehicle_id,cell.trailer_id,...(cell.additional_vehicle_ids||[])].filter(Boolean))];}
+export function hasUnresolvedVehicle(cell,vehicles){
+  const ids=new Set(cellVehicleIds(cell)),linked=vehicles.filter(v=>ids.has(v.id));
+  const codes=vehicleReferenceCodes(cell.text);
+  if(codes.some(code=>!linked.some(v=>v.registration_plate.match(/\d+/)?.[0]===code)))return true;
+  return /\(\s*peugeot\s*\)/i.test(cell.text)&&!linked.some(v=>String(v.make||"").toLowerCase()==="peugeot");
+}
+export function vehicleConflicts(plan,vehicles=[]){
   const result=[];
   for(let day=0;day<WEEKDAYS.length;day++){
     const assignments=new Map();
     for(const col of plan.columns){
-      const cell=col.days[day];for(const [id,label] of [[cell.vehicle_id,cell.vehicle_label],[cell.trailer_id,cell.trailer_label]]){if(!id)continue;
+      const cell=col.days[day];for(const id of cellVehicleIds(cell)){const label=id===cell.vehicle_id?cell.vehicle_label:id===cell.trailer_id?cell.trailer_label:vehicles.find(v=>v.id===id)?.registration_plate||"Zusatzfahrzeug";
       if(!assignments.has(id))assignments.set(id,{label,drivers:[]});
       assignments.get(id).drivers.push(col.label);}
     }

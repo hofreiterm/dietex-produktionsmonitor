@@ -1,9 +1,9 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {CalendarDays,ChevronLeft,ChevronRight,Copy,Download,MessageCircle,Plus,RefreshCw,Save,X} from "lucide-react";
-import {DRIVER_FIELDS,TOUR_FIELDS,VEHICLE_FIELDS,createFleetSuggestion,routeIds,tourLabel} from "./fleet-planning.js";
+import {DRIVER_FIELDS,TOUR_FIELDS,VEHICLE_FIELDS,createFleetSuggestion,routeIds,tourLabel,reconcileFleetLeave,copyFleetWeekPlan,isAbsenceOrFree} from "./fleet-planning.js";
 import {austrianHoliday} from "./personnel-leave.js";
 import {jsPDF} from "jspdf";
-import {WEEKDAYS,monday,shiftDate,formatDate,weekTitle,emptyPlan,emptyColumn,validatePlan,blocks,dayTone,assignmentText,findVehicle,vehicleConflicts} from "./fleet-week.js";
+import {WEEKDAYS,monday,shiftDate,formatDate,weekTitle,emptyPlan,emptyColumn,validatePlan,blocks,dayTone,assignmentText,findVehicle,findMentionedVehicles,vehicleReferenceCodes,hasUnresolvedVehicle,emptyCell,vehicleConflicts} from "./fleet-week.js";
 const button="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-50";
 const primary="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50";
 const input="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none";
@@ -99,16 +99,21 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
           client.from("fleet_driver_leave_days").select("day,employee_name,status").gte("day",week).lte("day",shiftDate(week,5))
         ]);
         if(p.error||d.error||v.error||w.error||t.error||(p.data&&l.error))throw p.error||d.error||v.error||w.error||t.error||l.error;
-        const doc=validatePlan(w.data?w.data.document:emptyPlan(d.data||[]));
-        if(active){setCanEdit(Boolean(p.data));setDrivers(d.data||[]);setVehicles(v.data||[]);setTours(t.data||[]);setLeaves(l.data||[]);setDocument(doc);setSavedVersion(w.data?.updated_at||null);setState("ready");}
+        const source=validatePlan(w.data?w.data.document:emptyPlan(d.data||[]));
+        const applied=reconcileFleetLeave({document:source,drivers:d.data||[],leaves:l.data||[],week});
+        const doc=applied.document;
+        if(active){setCanEdit(Boolean(p.data));setDrivers(d.data||[]);setVehicles(v.data||[]);setTours(t.data||[]);setLeaves(l.data||[]);setDocument(doc);setDirty(Boolean(p.data&&applied.applied));setSavedVersion(w.data?.updated_at||null);setState("ready");}
       }catch{if(active)setState("error");}
     })();
     return()=>{active=false;};
   },[client,week,revision]);
   const activeVehicles=useMemo(()=>vehicles.filter(v=>!v.archived_at),[vehicles]);
   const availableDrivers=useMemo(()=>drivers.filter(driver=>driver.active&&!document?.columns.some(col=>col.driver_id===driver.id)),[drivers,document]);
-  const conflicts=useMemo(()=>document?vehicleConflicts(document):[],[document]);
-  const unmatched=useMemo(()=>document?document.columns.reduce((total,col)=>total+col.days.filter(cell=>!cell.vehicle_id&&/\(\s*(?:bus\s+)?(?:\d{3}|peugeot)\s*\)/i.test(cell.text)).length,0):0,[document]);
+  const conflicts=useMemo(()=>document?vehicleConflicts(document,vehicles):[],[document,vehicles]);
+  const absenceCheck=useMemo(()=>document?reconcileFleetLeave({document,drivers,leaves,week}):{conflicts:[],applied:0},[document,drivers,leaves,week]);
+  const absenceConflicts=absenceCheck.conflicts;
+  const absenceConflictMap=useMemo(()=>new Map(absenceConflicts.map(c=>[c.driverId+"|"+c.dayIndex,c])),[absenceConflicts]);
+  const unmatched=useMemo(()=>document?document.columns.reduce((total,col)=>total+col.days.filter(cell=>hasUnresolvedVehicle(cell,vehicles)).length,0):0,[document,vehicles]);
   const start=()=>{if(busyRef.current)return false;busyRef.current=true;setBusy(true);setMessage(null);return true;};
   const finish=()=>{busyRef.current=false;setBusy(false);};
   const mark=mutator=>{setSuggestion(null);setDocument(previous=>mutator(previous));setDirty(true);};
@@ -121,11 +126,13 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
       if(key==="vehicle"){
         const vehicle=activeVehicles.find(v=>v.id===value);return {...cell,vehicle_id:vehicle?.id||null,vehicle_label:vehicle?.registration_plate||null};
       }
+      if(isAbsenceOrFree(value))return {...emptyCell(),text:value};
+      const refs=vehicleReferenceCodes(value),extra=refs.length>1?findMentionedVehicles(value,activeVehicles).map(v=>v.id):[];
       const suggestion=findVehicle(value,activeVehicles);
       const oldSuggestion=findVehicle(cell.text,activeVehicles);
       // Auto-link a new unambiguous code; remove an old automatic association when its code is erased.
       // A deliberately selected vehicle without a matching shorthand stays assigned.
-      return {...cell,text:value,tour_ids:routeIds(value,tours),vehicle_id:suggestion?.id||(oldSuggestion?.id===cell.vehicle_id?null:cell.vehicle_id),vehicle_label:suggestion?.registration_plate||(oldSuggestion?.id===cell.vehicle_id?null:cell.vehicle_label)};
+      return {...cell,text:value,tour_ids:routeIds(value,tours),additional_vehicle_ids:extra,vehicle_id:suggestion?.id||(oldSuggestion?.id===cell.vehicle_id?null:cell.vehicle_id),vehicle_label:suggestion?.registration_plate||(oldSuggestion?.id===cell.vehicle_id?null:cell.vehicle_label)};
     })})}));
   }
   function removeDriver(col){if(!canEdit||busy)return;if(col.days.some(c=>c.text||c.vehicle_id)&&!window.confirm("Fahrerspalte aus dieser Woche entfernen?"))return;mark(doc=>({...doc,columns:doc.columns.filter(c=>c.driver_id!==col.driver_id)}));}
@@ -144,7 +151,7 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
       }
       if(document.columns.some(c=>c.driver_id===driver.id)){setMessage({error:true,text:"Fahrer ist bereits in dieser Woche vorhanden."});return;}
       if(document.columns.length>=80){setMessage({error:true,text:"Maximal 80 Fahrerspalten."});return;}
-      mark(doc=>({...doc,columns:[...doc.columns,emptyColumn(driver)]}));setAddDriver(false);setSelectDriver("");setNewName("");
+      mark(doc=>reconcileFleetLeave({document:{...doc,columns:[...doc.columns,emptyColumn(driver)]},drivers:[...drivers,driver],leaves,week}).document);setAddDriver(false);setSelectDriver("");setNewName("");
     }catch{setMessage({error:true,text:"Verbindung unterbrochen."});}finally{finish();}
   }
   function generateSuggestion(){
@@ -164,23 +171,23 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
       const {data,error}=await client.from("fleet_week_plans").select("document").eq("week_start",shiftDate(week,-7)).maybeSingle();
       if(error)throw error;
       if(!data){setMessage({error:true,text:"Keine gespeicherte Vorwoche gefunden."});return;}
-      const copied=validatePlan(data.document);
+      const copied=reconcileFleetLeave({document:copyFleetWeekPlan(validatePlan(data.document)),drivers,leaves,week}).document;
       setSuggestion(null);setDocument(copied);setDirty(true);setMessage({error:false,text:"Vorwoche übernommen. Bitte prüfen und speichern."});
     }catch{setMessage({error:true,text:"Vorwoche konnte nicht geladen werden."});}finally{finish();}
   }
   async function save(){
     if(!canEdit||!start())return;
     try{
-      validatePlan(document);
-      const payload={week_start:week,document};
-      const response=savedVersion?await client.from("fleet_week_plans").update({document}).eq("week_start",week).eq("updated_at",savedVersion).select(planFields).maybeSingle():await client.from("fleet_week_plans").insert(payload).select(planFields).single();
+      const next=reconcileFleetLeave({document:validatePlan(document),drivers,leaves,week}).document;
+      const payload={week_start:week,document:next};
+      const response=savedVersion?await client.from("fleet_week_plans").update({document:next}).eq("week_start",week).eq("updated_at",savedVersion).select(planFields).maybeSingle():await client.from("fleet_week_plans").insert(payload).select(planFields).single();
       if(response.error||!response.data){setMessage({error:true,text:"Speichern nicht möglich. Die Woche wurde möglicherweise inzwischen geändert. Deine Eingaben bleiben erhalten."});return;}
-      setSavedVersion(response.data.updated_at);setDirty(false);setMessage({error:false,text:"Wocheneinteilung gespeichert."});
+      setDocument(next);setSavedVersion(response.data.updated_at);setDirty(false);setMessage({error:false,text:"Wocheneinteilung gespeichert."});
     }catch{setMessage({error:true,text:"Woche konnte nicht gespeichert werden. Deine Eingaben bleiben erhalten."});}finally{finish();}
   }
-  function download(){if(!document||dirty||!savedVersion)return;pdfPlan(week,document).save("Toureneinteilung_"+week+".pdf");}
+  function download(){if(!document||dirty||!savedVersion||absenceConflicts.length||absenceCheck.applied)return;pdfPlan(week,document).save("Toureneinteilung_"+week+".pdf");}
   async function share(){
-    if(!document||dirty||!savedVersion)return;
+    if(!document||dirty||!savedVersion||absenceConflicts.length||absenceCheck.applied)return;
     const pdf=pdfPlan(week,document), filename="Toureneinteilung_"+week+".pdf";
     try{
       const file=new File([pdf.output("blob")],filename,{type:"application/pdf"});
@@ -206,17 +213,20 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
         <div className="flex flex-wrap gap-2">
           {canEdit&&<><button type="button" className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={busy} onClick={generateSuggestion}>KI-Vorschlag erstellen</button><button type="button" className={primary} disabled={busy||(!dirty&&Boolean(savedVersion))} onClick={save}><Save size={17}/> Speichern</button><button type="button" className={button} disabled={busy} onClick={copyWeek}><Copy size={17}/> Vorwoche übernehmen</button><button type="button" className={button} disabled={busy||addDriver} onClick={()=>setAddDriver(true)}><Plus size={17}/> Fahrer hinzufügen</button></>}
           <button type="button" className={button} onClick={()=>setExpandedVehicles(v=>!v)}>{expandedVehicles?"Touren- und Fahrzeugauswahl ausblenden":"Touren und Fahrzeuge zuordnen"}</button>
-        </div><div className="flex flex-wrap items-center gap-2"><span className={dirty?"font-bold text-amber-800":"text-sm text-slate-500"}>{dirty?"Ungespeichert":savedVersion?"Gespeichert":"Neue Woche"}</span><button type="button" className={button} disabled={!savedVersion||dirty||busy} onClick={download}><Download size={17}/> PDF</button><button type="button" className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={!savedVersion||dirty||busy} onClick={share}><MessageCircle size={17}/> WhatsApp</button></div>
+        </div><div className="flex flex-wrap items-center gap-2"><span className={dirty?"font-bold text-amber-800":"text-sm text-slate-500"}>{dirty?"Ungespeichert":savedVersion?"Gespeichert":"Neue Woche"}</span><button type="button" className={button} disabled={!savedVersion||dirty||busy||absenceConflicts.length>0||absenceCheck.applied>0} onClick={download}><Download size={17}/> PDF</button><button type="button" className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={!savedVersion||dirty||busy||absenceConflicts.length>0||absenceCheck.applied>0} onClick={share}><MessageCircle size={17}/> WhatsApp</button></div>
       </div>
       {onNavigate&&<div className="mb-4 flex flex-wrap gap-2">{[["fahrerstamm","Mitarbeiterstamm"],["tourenstamm","Tourenstamm"],["fahrerurlaub","Urlaubsliste Fahrer"]].map(([key,label])=><button key={key} type="button" className={button} onClick={()=>onNavigate(key)}>{label}</button>)}</div>}
+      {absenceConflicts.length>0&&<div role="alert" className="mb-4 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-950"><strong>{absenceConflicts.length} Konflikte mit der Urlaubsliste – vor PDF/WhatsApp klären.</strong><ul className="mt-2 list-disc pl-5">{absenceConflicts.map(c=><li key={c.driverId+c.date}>{formatDate(c.date)} · {c.driver}: {c.status} / {c.text||"Fahrzeug eingeteilt"} – neu einteilen.</li>)}</ul></div>}
       {suggestion&&<div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm"><strong>{suggestion.assigned} vorgeschlagen · {suggestion.absenceCount} Abwesenheiten · {suggestion.unassigned.length} offene Touren</strong>{(suggestion.unassigned.length>0||suggestion.warnings.length>0)&&<ul className="mt-2 max-h-56 overflow-auto list-disc pl-5">{[...suggestion.unassigned,...suggestion.warnings].map((x,i)=><li key={i}>{x}</li>)}</ul>}</div>}
       {addDriver&&<form onSubmit={addColumn} className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4"><label className="text-sm font-bold">Bestehender Fahrer<select className={input} value={selectDriver} onChange={e=>{setSelectDriver(e.target.value);setNewName("");}}><option value="">Neuen Fahrer anlegen</option>{availableDrivers.map(d=><option key={d.id} value={d.id}>{d.display_label}</option>)}</select></label>{!selectDriver&&<label className="text-sm font-bold">Name<input className={input} value={newName} onChange={e=>setNewName(e.target.value)} maxLength={150}/></label>}<button className={primary} type="submit" disabled={busy}>Hinzufügen</button><button className={button} type="button" disabled={busy} onClick={()=>setAddDriver(false)}>Abbrechen</button></form>}
       {(conflicts.length>0||unmatched>0)&&<div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Bitte prüfen:</strong> {unmatched>0&&<span>{unmatched} Zellen mit nicht eindeutig zugeordnetem Fahrzeug. </span>}{conflicts.map(c=><div key={c.day+c.vehicle}>{c.day}: {c.vehicle} mehrfach eingeteilt ({c.drivers.join(", ")}).</div>)}</div>}
       {blocks(document.columns).map((group,index)=><div key={group.map(c=>c.driver_id).join("-")} className="mb-4 overflow-x-auto rounded-xl border bg-white">
         <table className="w-full min-w-[980px] table-fixed border-collapse text-sm">
           <thead><tr className="bg-blue-50"><th scope="col" className="w-36 border p-3 text-left">Tag</th>{group.map(col=><th key={col.driver_id} scope="col" className="border p-3 text-left font-black"><div className="flex items-center justify-between gap-2">{col.label}{canEdit&&<button type="button" disabled={busy} onClick={()=>removeDriver(col)} title="Spalte aus dieser Woche entfernen" aria-label={col.label+" entfernen"} className="rounded p-1 text-slate-500 hover:bg-blue-100"><X size={16}/></button>}</div></th>)}</tr></thead>
-          <tbody>{WEEKDAYS.map((day,di)=><tr key={day}><th scope="row" className="border bg-slate-50 p-3 text-left"><strong>{day}</strong><div className="text-xs font-normal text-slate-500">{formatDate(shiftDate(week,di))}</div></th>{group.map(col=>{const cell=col.days[di];return <td key={col.driver_id} className={`border p-2 align-top ${tone(cell.text)}`}>
+          <tbody>{WEEKDAYS.map((day,di)=><tr key={day}><th scope="row" className="border bg-slate-50 p-3 text-left"><strong>{day}</strong><div className="text-xs font-normal text-slate-500">{formatDate(shiftDate(week,di))}</div></th>{group.map(col=>{const cell=col.days[di],absence=absenceConflictMap.get(col.driver_id+"|"+di);return <td key={col.driver_id} className={`border p-2 align-top ${absence?"bg-red-100":tone(cell.text)}`}>
+            {absence&&<div className="mb-1 rounded bg-red-200 p-1 text-xs font-black text-red-900">{absence.status} · neu einteilen</div>}
             {canEdit?<textarea aria-label={day+" "+col.label} value={cell.text} onChange={e=>cellUpdate(col.driver_id,di,"text",e.target.value)} maxLength={350} disabled={busy} rows={2} className="block w-full resize-y rounded border border-transparent bg-transparent p-2 focus:border-blue-400 focus:bg-white focus:outline-none"/>:<div className="min-h-[54px] whitespace-pre-wrap p-2">{cell.text}</div>}
+            {cell.additional_vehicle_ids?.length>0&&<div className="text-xs font-bold text-slate-600">Fahrzeuge: {cell.additional_vehicle_ids.map(id=>vehicles.find(v=>v.id===id)?.registration_plate||"unbekannt").join(" + ")}</div>}
             {expandedVehicles&&canEdit&&<select aria-label={"Tour "+day+" "+col.label} value={cell.tour_ids?.length===1?cell.tour_ids[0]:""} disabled={busy} onChange={e=>cellUpdate(col.driver_id,di,"tour",e.target.value)} className="mb-1 w-full rounded-md border bg-white p-1 text-xs"><option value="">– Tour –</option>{tours.filter(t=>t.active||cell.tour_ids?.includes(t.id)).map(t=><option key={t.id} value={t.id}>{tourLabel(t)}</option>)}</select>}
             {expandedVehicles&&(canEdit?<select aria-label={"Fahrzeug "+day+" "+col.label} value={cell.vehicle_id||""} disabled={busy} onChange={e=>cellUpdate(col.driver_id,di,"vehicle",e.target.value)} className="w-full rounded-md border bg-white p-1 text-xs"><option value="">– Fahrzeug –</option>{cell.vehicle_id&&!activeVehicles.some(v=>v.id===cell.vehicle_id)&&<option value={cell.vehicle_id}>{cell.vehicle_label} (historisch)</option>}{activeVehicles.filter(v=>!v.planning_category?.startsWith("Anhänger")).map(v=><option key={v.id} value={v.id}>{v.registration_plate} · {[v.make,v.model].filter(Boolean).join(" ")}</option>)}</select>:<div className="text-xs text-slate-500">{cell.vehicle_label||"–"}</div>)}
             {expandedVehicles&&(canEdit?<select aria-label={"Anhänger "+day+" "+col.label} value={cell.trailer_id||""} disabled={busy} onChange={e=>cellUpdate(col.driver_id,di,"trailer",e.target.value)} className="mt-1 w-full rounded-md border bg-white p-1 text-xs"><option value="">– Anhänger –</option>{cell.trailer_id&&!activeVehicles.some(v=>v.id===cell.trailer_id)&&<option value={cell.trailer_id}>{cell.trailer_label} (historisch)</option>}{activeVehicles.filter(v=>v.planning_category?.startsWith("Anhänger")).map(v=><option key={v.id} value={v.id}>{v.registration_plate} · {v.planning_category}</option>)}</select>:cell.trailer_label&&<div className="text-xs text-slate-500">Anhänger: {cell.trailer_label}</div>)}
