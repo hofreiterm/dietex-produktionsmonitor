@@ -938,6 +938,7 @@ function App({ authenticatedPortal = false }) {
   const initialAdminUnlocked = externalAccessPortal || isAdminSessionUnlocked();
 
   const [view, setView] = useState(() => (isProtectedView(requestedInitialView) && !initialAdminUnlocked ? "annahme" : requestedInitialView));
+  const fleetUnsavedRef = useRef(false);
   const [adminUnlocked, setAdminUnlocked] = useState(initialAdminUnlocked);
   const [pinModal, setPinModal] = useState(() =>
     isProtectedView(requestedInitialView) && !initialAdminUnlocked ? { nextView: requestedInitialView } : null
@@ -5118,6 +5119,7 @@ const tourColumns = Object.entries(
   }
 
   function goToView(nextView) {
+    if (view === "fuhrpark" && nextView !== "fuhrpark" && fleetUnsavedRef.current && !window.confirm("Ungespeicherte Fuhrparkänderungen verwerfen?")) return;
     if (takeoverMode && !["annahme", "station"].includes(nextView)) {
       setView("annahme");
       return;
@@ -6876,7 +6878,7 @@ const tourColumns = Object.entries(
           />
         )}
 
-        {view === "fuhrpark" && !fixedView && externalAccessPortal && <FleetOverview client={supabase} />}
+        {view === "fuhrpark" && !fixedView && externalAccessPortal && <FleetOverview client={supabase} onDirtyChange={(dirty) => { fleetUnsavedRef.current = dirty; }} />}
 
         {view === "warenverfolgung" && !fixedView && <Warenverfolgung client={supabase} key="scan" />}
         {view === "auftragsverfolgung" && !fixedView && <Warenverfolgung client={supabase} mode="orders" key="orders" />}

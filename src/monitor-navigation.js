@@ -40,10 +40,13 @@ export const MONITOR_GROUPS = [
     key: "bereich-verwaltung",
     label: "Verwaltung",
     icon: "briefcase",
-    items: [
-      { key: "fuhrpark", label: "Fuhrparkübersicht" },
-      { key: "stammdaten", label: "Stammdaten" },
-    ],
+    items: [{ key: "stammdaten", label: "Stammdaten" }],
+  },
+  {
+    key: "bereich-fuhrpark",
+    label: "Fuhrpark",
+    icon: "truck",
+    items: [{ key: "fuhrpark", label: "Fuhrparkübersicht" }],
   },
 ];
 

@@ -31,3 +31,5 @@ test("Explicit links including old kiosk and personnel routes keep their request
     }
   }
 });
+
+test("Fleet owns its separate main area",()=>{assert.equal(getMonitorGroup("fuhrpark").key,"bereich-fuhrpark");assert.equal(getMonitorGroup("stammdaten").key,"bereich-verwaltung");});
