@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createFleetSuggestion,licenseEligible,routeIds} from "../src/fleet-planning.js";
-import {emptyPlan,vehicleConflicts,assignmentText} from "../src/fleet-week.js";
+import {createFleetSuggestion,licenseEligible,routeIds,reconcileFleetLeave,copyFleetWeekPlan} from "../src/fleet-planning.js";
+import {emptyPlan,vehicleConflicts,assignmentText,hasUnresolvedVehicle} from "../src/fleet-week.js";
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const d=(n,changes={})=>({id:id(n),display_label:"Fahrer "+n,active:true,position:n,weekly_hours:8,max_workdays:1,fixed_days:[0,1],license_classes:["B"],preferred_vehicle_ids:[],...changes});
 const v=(n,category="Bus",tow="Kein")=>({id:id(n),registration_plate:"TEST "+n,planning_category:category,tow_support:tow,archived_at:null});
@@ -12,3 +12,22 @@ test("Trailer, tow support, restrictions and licence have to match",()=>{const d
 test("Existing plan and absence preserved; no duplicate vehicle or trailer",()=>{const drivers=[d(1),d(2),d(3)];const doc=emptyPlan(drivers);doc.columns[0].days[0]={text:"101",vehicle_id:id(11),vehicle_label:"TEST 11"};const result=suggest(drivers,[t(101,{weekdays:[0]}),t(102,{weekdays:[0]})],[v(11),v(12)],{document:doc,leaves:[{employee_name:"Fahrer 2",day:"2027-01-04",status:"urlaub"}]});assert.equal(result.assigned,1);assert.equal(result.document.columns[0].days[0].text,"101");assert.equal(result.document.columns[1].days[0].text,"Urlaub");assert.equal(result.document.columns[2].days[0].vehicle_id,id(12));assert.equal(vehicleConflicts(result.document).length,0);});
 test("Missing data and holiday are never guessed",()=>{const result=suggest([d(1,{weekly_hours:null})],[t(101,{weekdays:[0]}),t(102,{weekdays:[1]}),t(103,{weekdays:[]})],[v(11)],{holidays:[1]});assert.equal(result.assigned,0);assert.equal(result.unassigned.length,1);assert.equal(result.warnings.length,2);});
 test("Imported compound tours and named tour keys can be recognized",()=>{const tours=[t(101),t(102),t(103,{code:"T1"})];assert.deepEqual(routeIds("101 + 102 (Bus 555)",tours),[id(101),id(102)]);assert.deepEqual(routeIds("T1 Tour",tours),[id(103)]);});
+
+test("Calendar applied immediately to free cells; existing tours are preserved and flagged",()=>{
+ const drivers=[d(1),d(2)], doc=emptyPlan(drivers);doc.columns[0].days[0].text="frei";doc.columns[1].days[0]={text:"101",vehicle_id:id(11),vehicle_label:"TEST 11"};
+ const leaves=drivers.map(x=>({employee_name:x.display_label,day:"2027-01-04",status:"urlaub"}));
+ const result=reconcileFleetLeave({document:doc,drivers,leaves,week:"2027-01-04"});
+ assert.equal(result.applied,1);assert.equal(result.document.columns[0].days[0].text,"Urlaub");assert.equal(result.conflicts.length,1);assert.equal(result.conflicts[0].driverId,drivers[1].id);assert.equal(result.document.columns[1].days[0].text,"101");assert.equal(doc.columns[0].days[0].text,"frei");
+});
+test("Previous week's dated absences and holidays do not carry to a different week",()=>{
+ const doc=emptyPlan([d(1)]);doc.columns[0].days[0].text="Urlaub";doc.columns[0].days[1].text="Feiertag";doc.columns[0].days[2].text="101";
+ const result=copyFleetWeekPlan(doc);assert.equal(result.columns[0].days[0].text,"");assert.equal(result.columns[0].days[1].text,"");assert.equal(result.columns[0].days[2].text,"101");
+});
+test("Explicit start time and partial tour code remain linked",()=>{const tours=[t(180),t(140)];assert.deepEqual(routeIds("Start 10 Uhr 180 (305 + Bus 198) Teil 140 ohne Graz",tours),[id(180),id(140)]);});
+test("Multiple imported vehicles stay occupied and missing registrations are flagged",()=>{
+ const drivers=[d(1,{weekly_hours:8}),d(2)], doc=emptyPlan(drivers),vehicles=[{...v(11),registration_plate:"TEST 236"},{...v(12),registration_plate:"TEST 635"},{...v(13),registration_plate:"TEST 518"}];
+ doc.columns[0].days[0]={text:"101 (236 + Bus 635)",vehicle_id:null,vehicle_label:null,additional_vehicle_ids:[id(11),id(12)]};
+ assert.equal(hasUnresolvedVehicle(doc.columns[0].days[0],vehicles),false);assert.equal(hasUnresolvedVehicle({...doc.columns[0].days[0],additional_vehicle_ids:[id(11)]},vehicles),true);
+ const result=suggest(drivers,[t(101,{weekdays:[0]}),t(102,{weekdays:[0]})],vehicles,{document:doc});
+ assert.equal(result.assigned,1);assert.equal(result.document.columns[1].days[0].vehicle_id,id(13));
+});

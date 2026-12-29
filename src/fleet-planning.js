@@ -1,4 +1,4 @@
-import {WEEKDAYS,shiftDate,emptyCell,validatePlan} from "./fleet-week.js";
+import {WEEKDAYS,shiftDate,emptyCell,validatePlan,cellVehicleIds,hasUnresolvedVehicle} from "./fleet-week.js";
 export const DRIVER_FIELDS="id,display_label,position,active,weekly_hours,max_workdays,fixed_days,license_classes,preferred_vehicle_ids,notes";
 export const TOUR_FIELDS="id,code,label,active,vehicle_class,trailer_requirement,preferred_vehicle_ids,weekdays,planned_hours,company_before_hours,company_after_hours,notes";
 export const VEHICLE_FIELDS="id,registration_plate,make,model,archived_at,planning_category,tow_support";
@@ -6,9 +6,10 @@ export const LICENSES=["B","BE","C","CE","C1","C1E","E"];
 export const driverLabel=d=>d.display_label+(d.license_classes?.length?" "+d.license_classes.join(","):"");
 export const tourLabel=t=>[t.code,t.label].filter(Boolean).join(" ");
 export function routeIds(text,tours){
-  const m=String(text||"").match(/^(?:Teil\s+)?(\d{3}(?:\s*\+\s*\d{3})*)\b/i);
-  const value=String(text||"").trim();
+  const value=String(text||"").trim().replace(/^Start\s+\d{1,2}(?::\d{2})?\s*Uhr\s*/i,"");
+  const m=value.match(/^(?:Teil\s+)?(\d{3}(?:\s*\+\s*\d{3})*)\b/i);
   const codes=m?m[1].match(/\d{3}/g):tours.filter(t=>value===t.code||value.startsWith(t.code+" ")).map(t=>t.code);
+  for(const part of value.matchAll(/\bTeil\s+(\d{3})\b/gi))codes.push(part[1]);
   return tours.filter(t=>codes.includes(t.code)).map(t=>t.id);
 }
 export function licenseEligible(driver,tour){
@@ -22,23 +23,43 @@ export function licenseEligible(driver,tour){
 }
 const unavailable={urlaub:"Urlaub",za:"ZA",krank:"Krankenstand",sonstiges:"Sonstiges",angefragt:"Urlaub angefragt"};
 const nonWork=new Set(["frei","feiertag","urlaub","za","krank","krankenstand","sonstiges","urlaub angefragt","auf abruf","?"]);
-const isWork=cell=>!!(cell.vehicle_id||cell.tour_ids?.length||cell.text.trim()&&!nonWork.has(cell.text.trim().toLowerCase()));
+const isWork=cell=>!!(cellVehicleIds(cell).length||cell.tour_ids?.length||cell.text.trim()&&!nonWork.has(cell.text.trim().toLowerCase()));
+export function isAbsenceOrFree(text){return !String(text||"").trim()||nonWork.has(String(text).trim().toLowerCase());}
+const normalizeAbsence=text=>String(text||"").trim().toLowerCase().replace(/^krank$/,"krankenstand");
+export function reconcileFleetLeave({document,drivers,leaves,week}){
+  let applied=0;const conflicts=[];
+  const names=new Map(drivers.map(d=>[d.id,d.display_label]));
+  const calendar=new Map(leaves.filter(l=>unavailable[l.status]).map(l=>[l.employee_name+"|"+l.day,unavailable[l.status]]));
+  const next={...document,columns:document.columns.map(col=>({...col,days:col.days.map((cell,di)=>{
+    const date=shiftDate(week,di),status=calendar.get(names.get(col.driver_id)+"|"+date);
+    if(!status)return cell;
+    const value=normalizeAbsence(cell.text);
+    if(!isWork(cell)&&["","frei","auf abruf","?"].includes(value)){applied++;return {...emptyCell(),text:status};}
+    if(isWork(cell)||(value!=="feiertag"&&value!==normalizeAbsence(status))){
+      conflicts.push({driverId:col.driver_id,driver:col.label,date,dayIndex:di,status,text:cell.text});
+    }
+    return cell;
+  })}))};
+  return {document:next,applied,conflicts};
+}
+export function copyFleetWeekPlan(document){
+  return {...document,columns:document.columns.map(col=>({...col,days:col.days.map(cell=>{
+    const t=normalizeAbsence(cell.text);
+    return !isWork(cell)&&["urlaub","urlaub angefragt","za","krankenstand","sonstiges","feiertag"].includes(t)?emptyCell():{...cell};
+  })}))};
+}
 const hours=t=>t?.planned_hours==null?null:Number(t.planned_hours);
 export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,week,holidays=[]}){
-  const plan=JSON.parse(JSON.stringify(validatePlan(document)));
+  const reconciled=reconcileFleetLeave({document:validatePlan(document),drivers,leaves,week});
+  const plan=JSON.parse(JSON.stringify(reconciled.document));
   const byDriver=new Map(drivers.map(d=>[d.id,d])),byTour=new Map(tours.map(t=>[t.id,t]));
   const activeVehicles=vehicles.filter(v=>!v.archived_at);
   const leave=new Map(leaves.filter(l=>unavailable[l.status]).map(l=>[l.employee_name+"|"+l.day,l.status]));
   const totals=new Map(plan.columns.map(col=>[col.driver_id,{hours:0,days:0,unknown:false}]));
-  const warnings=[],unassigned=[];let assigned=0,absenceCount=0;
+  const warnings=reconciled.conflicts.map(c=>c.driver+" · "+c.date+": "+c.status+" und bestehende Einteilung prüfen."),unassigned=[];let assigned=0,absenceCount=reconciled.applied;
   // Existing work is retained; unknown manual durations prevent overbooking a configured hours limit.
   for(const col of plan.columns)for(let di=0;di<6;di++){
     const cell=col.days[di],d=byDriver.get(col.driver_id),date=shiftDate(week,di);
-    const status=d&&leave.get(d.display_label+"|"+date);
-    if(status){
-      if(!cell.text&&!cell.vehicle_id&&!cell.trailer_id){col.days[di]={...emptyCell(),text:unavailable[status]};absenceCount++;}
-      else if(isWork(cell))warnings.push(d.display_label+" · "+WEEKDAYS[di]+": Abwesenheit und bestehende Einteilung prüfen.");
-    }
     if(isWork(cell)){
       const total=totals.get(col.driver_id);total.days++;
       const ids=cell.tour_ids?.length?cell.tour_ids:routeIds(cell.text,tours);
@@ -49,8 +70,8 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
   for(let di=0;di<6;di++){
     if(holidays.includes(di))continue;
     const day=shiftDate(week,di),occupied=new Set(),covered=new Set();
-    for(const col of plan.columns){const cell=col.days[di];if(cell.vehicle_id)occupied.add(cell.vehicle_id);if(cell.trailer_id)occupied.add(cell.trailer_id);for(const id of cell.tour_ids?.length?cell.tour_ids:routeIds(cell.text,tours))covered.add(id);}
-    const unresolved=plan.columns.some(col=>!col.days[di].vehicle_id&&/\(\s*(?:bus\s+)?(?:\d{3}|peugeot)\s*\)/i.test(col.days[di].text));
+    for(const col of plan.columns){const cell=col.days[di];for(const id of cellVehicleIds(cell))occupied.add(id);for(const id of cell.tour_ids?.length?cell.tour_ids:routeIds(cell.text,tours))covered.add(id);}
+    const unresolved=plan.columns.some(col=>hasUnresolvedVehicle(col.days[di],vehicles));
     const jobs=tours.filter(t=>t.active&&(t.weekdays||[]).includes(di)&&!covered.has(t.id));
     jobs.sort((a,b)=>Number(b.trailer_requirement!=="Kein")-Number(a.trailer_requirement!=="Kein")||String(a.code).localeCompare(String(b.code),"de",{numeric:true}));
     for(const tour of jobs){
@@ -65,7 +86,7 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
       const options=[];
       for(const col of plan.columns){
         const driver=byDriver.get(col.driver_id),used=totals.get(col.driver_id),cell=col.days[di];
-        if(!driver?.active||cell.text||cell.vehicle_id||cell.trailer_id||leave.has(driver.display_label+"|"+day)||!licenseEligible(driver,tour))continue;
+        if(!driver?.active||cell.text||cellVehicleIds(cell).length||leave.has(driver.display_label+"|"+day)||!licenseEligible(driver,tour))continue;
         if(driver.weekly_hours==null||driver.max_workdays==null||used.unknown||used.days>=Number(driver.max_workdays)||used.hours+duration>Number(driver.weekly_hours)+1e-8)continue;
         if(driver.fixed_days?.length&&!driver.fixed_days.includes(di))continue;
         for(const vehicle of cars){
