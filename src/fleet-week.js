@@ -34,6 +34,8 @@ export function validatePlan(doc) {
   for(const col of doc.columns){
     if(!uuidPattern.test(col.driver_id||"")||seen.has(col.driver_id)||typeof col.label!=="string"||!col.label.trim()||col.label.length>150||!Array.isArray(col.days)||col.days.length!==WEEKDAYS.length)throw new Error("Ungültige Fahrerspalte.");
     seen.add(col.driver_id);
+    if(col.excel_group!==undefined&&(!Number.isInteger(col.excel_group)||col.excel_group<0||col.excel_group>79))throw new Error("Ungültige Excel-Gruppe.");
+    if(col.excel_column!==undefined&&(!Number.isInteger(col.excel_column)||col.excel_column<0||col.excel_column>3))throw new Error("Ungültige Excel-Spalte.");
     for(const cell of col.days){
       if(!cell||typeof cell.text!=="string"||cell.text.length>350||!(cell.vehicle_id===null||uuidPattern.test(cell.vehicle_id||""))||!(cell.vehicle_label===null||(typeof cell.vehicle_label==="string"&&cell.vehicle_label.length<=80))||Boolean(cell.vehicle_id)!==Boolean(cell.vehicle_label))throw new Error("Ungültige Tourenzelle.");
       if(cell.additional_vehicle_ids!==undefined&&(!Array.isArray(cell.additional_vehicle_ids)||!cell.additional_vehicle_ids.every(id=>uuidPattern.test(id))||new Set(cell.additional_vehicle_ids).size!==cell.additional_vehicle_ids.length))throw new Error("Ungültige zusätzliche Fahrzeugzuordnung.");
@@ -43,7 +45,40 @@ export function validatePlan(doc) {
   }
   return doc;
 }
-export function blocks(columns, size=4){const result=[];for(let i=0;i<columns.length;i+=size)result.push(columns.slice(i,i+size));return result;}
+// Palette from the supplied weekly Excel templates. Keep the same status colors on screen and PDF.
+export const FLEET_EXCEL_COLORS={header:"#C6E0B4",linzHeader:"#FFC000",weekday:"#EDEDED",normal:"#FFFFFF",free:"#92D050",linzFree:"#70AD47",vacation:"#FFFF00",sick:"#FFC000",holiday:"#00B0F0",onCall:"#FF0000",extra:"#ED7D31",requested:"#FFF2CC",other:"#E7E6E6",conflict:"#FECACA"};
+export const fleetHeaderFill=label=>/\/\s*linz\b/i.test(String(label||""))?FLEET_EXCEL_COLORS.linzHeader:FLEET_EXCEL_COLORS.header;
+export function fleetCellFill(cell,label="",conflict=false){
+  const c=FLEET_EXCEL_COLORS;
+  if(conflict)return c.conflict;
+  const t=String(cell?.text||"").trim().toLowerCase();
+  if(["frei","za","zeitausgleich"].includes(t))return /\/\s*linz\b/i.test(label)?c.linzFree:c.free;
+  if(t==="urlaub")return c.vacation;
+  if(t==="urlaub angefragt")return c.requested;
+  if(["krank","krankenstand"].includes(t))return c.sick;
+  if(t==="feiertag")return c.holiday;
+  if(t==="auf abruf")return c.onCall;
+  if(/^extra\b/.test(t))return c.extra;
+  if(t==="sonstiges")return c.other;
+  // Three bare tour numbers had manual red/green fills in the source workbook.
+  if(/^\d{3}$/.test(t)&&[c.free,c.onCall].includes(cell?.excel_fill))return cell.excel_fill;
+  return c.normal;
+}
+export function blocks(columns, size=4){
+  const result=[],rest=[],groups=new Map();
+  for(const col of columns){
+    if(Number.isInteger(col?.excel_group)&&col.excel_group>=0){
+      if(!groups.has(col.excel_group))groups.set(col.excel_group,[]);
+      groups.get(col.excel_group).push(col);
+    }else rest.push(col);
+  }
+  for(const index of [...groups.keys()].sort((a,b)=>a-b)){
+    const group=groups.get(index).sort((a,b)=>(a.excel_column??size)-(b.excel_column??size));
+    for(let i=0;i<group.length;i+=size)result.push(group.slice(i,i+size));
+  }
+  for(let i=0;i<rest.length;i+=size)result.push(rest.slice(i,i+size));
+  return result;
+}
 export function dayTone(text){
   const value=String(text||"").trim().toLowerCase();
   if(["frei","feiertag","urlaub","krank","krankenstand","za","sonstiges","urlaub angefragt"].includes(value))return "absence";

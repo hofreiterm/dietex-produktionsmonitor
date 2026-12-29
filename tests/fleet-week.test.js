@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {monday,shiftDate,calendarWeek,weekTitle,emptyPlan,validatePlan,blocks,findVehicle,assignmentText,vehicleConflicts,dayTone} from "../src/fleet-week.js";
+import {monday,shiftDate,calendarWeek,weekTitle,emptyPlan,validatePlan,blocks,findVehicle,assignmentText,vehicleConflicts,dayTone,FLEET_EXCEL_COLORS,fleetHeaderFill,fleetCellFill} from "../src/fleet-week.js";
 const a="11111111-1111-4111-8111-111111111111",b="22222222-2222-4222-8222-222222222222",car="33333333-3333-4333-8333-333333333333";
 test("Calendar weeks handle year boundaries and Monday",()=>{
   assert.equal(monday("2026-12-29"),"2026-12-28");
@@ -31,4 +31,19 @@ test("Duplicate vehicle assignments are visible without changing plan",()=>{
   for(const col of p.columns)col.days[0]={text:"Tour",vehicle_id:car,vehicle_label:"XX-123AB"};
   assert.deepEqual(vehicleConflicts(p),[{day:"Montag",vehicle:"XX-123AB",drivers:["A","B"]}]);
   assert.equal(dayTone("Feiertag"),"absence");assert.equal(dayTone("?"),"attention");
+});
+
+test("Excel palette preserves semantic colors, special Linz colors and historical overrides",()=>{
+  const colors=FLEET_EXCEL_COLORS;
+  for(const [text,expected] of [["Frei","#92D050"],["Urlaub","#FFFF00"],["Krank","#FFC000"],["Feiertag","#00B0F0"],["auf Abruf","#FF0000"],["Extra Tour","#ED7D31"],["?","#FFFFFF"],["101","#FFFFFF"]])assert.equal(fleetCellFill({text}),expected);
+  assert.equal(fleetHeaderFill("Fahrer / Linz"),"#FFC000");assert.equal(fleetHeaderFill("Fahrer"),"#C6E0B4");
+  assert.equal(fleetCellFill({text:"Frei"},"Fahrer /Linz"),"#70AD47");
+  assert.equal(fleetCellFill({text:"101",excel_fill:colors.free}),colors.free);
+  assert.equal(fleetCellFill({text:"130",excel_fill:colors.onCall}),colors.onCall);
+  assert.equal(fleetCellFill({text:"Urlaub",excel_fill:colors.onCall}),colors.vacation);
+  assert.equal(fleetCellFill({text:"101",excel_fill:colors.free},"",true),colors.conflict);
+});
+test("Excel column groups preserve the original order and incomplete groups",()=>{
+  const columns=[{label:"B",excel_group:0,excel_column:1},{label:"A",excel_group:0,excel_column:0},{label:"C",excel_group:1,excel_column:0},{label:"D",excel_group:2,excel_column:0},{label:"E"}];
+  assert.deepEqual(blocks(columns).map(g=>g.map(c=>c.label)),[["A","B"],["C"],["D"],["E"]]);
 });
