@@ -91,3 +91,26 @@ test("Minimum licence is an explicit vehicle qualification, not guessed from its
   assert.equal(suggest([d(1)],[t(101,{weekdays:[0]})],vehicles.slice(0,1)).assigned,0);
   assert.equal(TOUR_START_TIMES.length,96);assert.equal(formatPlannedStart("05:30:00"),"05:30");
 });
+
+test("Only explicit absence edits synchronize; assigned leave dates are precise and keep untouched rows",async()=>{
+ const {fleetLeaveChanges,projectFleetLeaves,fleetLeaveStatus}=await import("../src/fleet-planning.js");
+ const drivers=[d(1),d(2)], doc=emptyPlan(drivers),week="2027-01-04";
+ doc.columns[0].days[0].text="Urlaub";doc.columns[0].days[1].text="ZA";doc.columns[1].days[0].text="krank";doc.columns[1].days[1].text="Urlaub";
+ const leaves=[{employee_name:"Fahrer 1",day:week,status:"urlaub",assigned_by_planning:false},{employee_name:"Fahrer 2",day:"2027-01-05",status:"urlaub",assigned_by_planning:false}];
+ const touched=new Set([id(1)+"|0",id(1)+"|1",id(2)+"|0"]);
+ const c=fleetLeaveChanges({document:doc,drivers,leaves,week,touched});
+ assert.equal(c.length,3);assert.equal(c[0].expected_status,"urlaub");assert.equal(c[0].assigned_by_planning,true);
+ assert.equal(c[1].status,"za");assert.equal(c[2].status,"krank");assert.equal(c[2].assigned_by_planning,false);
+ assert.equal(projectFleetLeaves(leaves,c).find(x=>x.employee_name==="Fahrer 2"&&x.day==="2027-01-05").assigned_by_planning,false);
+ assert.equal(fleetLeaveStatus("Zeitausgleich"),"za");
+ doc.columns[0].days[0].text="101";const remove=fleetLeaveChanges({document:doc,drivers,leaves,week,touched});
+ assert.equal(remove[0].status,null);assert.equal(remove[0].expected_status,"urlaub");
+});
+test("Start time from tour master appears for assigned tours; unassigned status is always calculated",async()=>{
+ const {fleetStartLabel,outstandingFleetTours}=await import("../src/fleet-planning.js");
+ const tours=[t(101,{weekdays:[0,1],planned_start_time:"07:15:00"}),t(102,{weekdays:[0],planned_start_time:null}),t(103,{weekdays:[0],active:false})];
+ const doc=emptyPlan([d(1)]);doc.columns[0].days[0]=selectFleetTour(doc.columns[0].days[0],tours[0],"Fahrer 1");
+ assert.equal(fleetStartLabel(doc.columns[0].days[0],tours),"07:15");
+ let open=outstandingFleetTours(fleetDayUsage(doc,tours,[]),tours,[1]);assert.equal(open.length,1);assert.equal(open[0].tour.code,"102");
+ doc.columns[0].days[0]=fleetManualText(doc.columns[0].days[0],"ZA",tours,[]);open=outstandingFleetTours(fleetDayUsage(doc,tours,[]),tours,[1]);assert.equal(open.length,2);
+});

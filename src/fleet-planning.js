@@ -105,10 +105,10 @@ export function licenseEligible(driver,tour,vehicle=null,trailer=null){
   return true;
 }
 const unavailable={urlaub:"Urlaub",za:"ZA",krank:"Krankenstand",sonstiges:"Sonstiges",angefragt:"Urlaub angefragt"};
-const nonWork=new Set(["frei","feiertag","urlaub","za","krank","krankenstand","sonstiges","urlaub angefragt","auf abruf","?"]);
+const nonWork=new Set(["frei","feiertag","urlaub","za","zeitausgleich","krank","krankenstand","sonstiges","urlaub angefragt","auf abruf","?"]);
 const isWork=cell=>!!(cellVehicleIds(cell).length||cell.tour_ids?.length||cell.text.trim()&&!nonWork.has(cell.text.trim().toLowerCase()));
 export function isAbsenceOrFree(text){return !String(text||"").trim()||nonWork.has(String(text).trim().toLowerCase());}
-const normalizeAbsence=text=>String(text||"").trim().toLowerCase().replace(/^krank$/,"krankenstand");
+const normalizeAbsence=text=>String(text||"").trim().toLowerCase().replace(/^krank$/,"krankenstand").replace(/^zeitausgleich$/,"za");
 export function reconcileFleetLeave({document,drivers,leaves,week}){
   let applied=0;const conflicts=[];
   const names=new Map(drivers.map(d=>[d.id,d.display_label]));
@@ -205,4 +205,40 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
   const unknownMinimum=activeVehicles.filter(v=>v.planning_category&&!v.required_license).length;
   if(unknownMinimum)warnings.push(unknownMinimum+" Fahrzeuge/Anhänger ohne bestätigten Mindestführerschein; nicht automatisch einteilen.");
   return {document:plan,assigned,absenceCount,scheduled,unassigned,warnings};
+}
+
+// Explicit planner edits only: imported/historical entries and untouched calendar
+// rows are never silently rewritten. The server verifies the observed row on save.
+export function fleetLeaveStatus(text){
+  const value=String(text||"").trim().toLowerCase();
+  return ({urlaub:"urlaub",za:"za",zeitausgleich:"za",krank:"krank",krankenstand:"krank"})[value]||null;
+}
+export function fleetLeaveChanges({document,drivers,leaves,week,touched}){
+  const rows=new Map(leaves.map(l=>[l.employee_name+"|"+l.day,l]));
+  const names=new Map(drivers.map(d=>[d.id,d.display_label]));
+  const changes=[];
+  for(const col of document?.columns||[])for(const [di,cell] of col.days.entries()){
+    if(!touched.has(col.driver_id+"|"+di))continue;
+    const name=names.get(col.driver_id);if(!name)continue;
+    const day=shiftDate(week,di),old=rows.get(name+"|"+day),status=fleetLeaveStatus(cell.text);
+    if(!status&&(!old||!["urlaub","za","krank"].includes(old.status)))continue;
+    const assigned=status==="urlaub"||status==="za";
+    if(old?.status===status&&Boolean(old?.assigned_by_planning)===assigned)continue;
+    changes.push({driver_id:col.driver_id,day,employee_name:name,status,assigned_by_planning:assigned,expected_status:old?.status??null,expected_assigned:old?.assigned_by_planning??null});
+  }
+  return changes;
+}
+export function projectFleetLeaves(leaves,changes){
+  const rows=new Map(leaves.map(l=>[l.employee_name+"|"+l.day,l]));
+  for(const c of changes){const key=c.employee_name+"|"+c.day;if(c.status)rows.set(key,{day:c.day,employee_name:c.employee_name,status:c.status,assigned_by_planning:c.assigned_by_planning});else rows.delete(key);}
+  return [...rows.values()];
+}
+export function fleetStartLabel(cell,tours){
+  const ids=fleetCellTourIds(cell,tours);
+  const selected=ids.map(id=>tours.find(t=>t.id===id)).filter(Boolean);
+  if(!selected.length)return "";
+  return selected.map(t=>(selected.length>1?t.code+": ":"")+(formatPlannedStart(t.planned_start_time)||"offen")).join(" · ");
+}
+export function outstandingFleetTours(usage,tours,holidays=[]){
+  return WEEKDAYS.flatMap((day,di)=>holidays.includes(di)?[]:tours.filter(t=>t.active&&t.weekdays?.includes(di)&&!usage[di]?.tours.has(t.id)).map(t=>({day,dayIndex:di,tour:t})));
 }
