@@ -33,7 +33,6 @@ export const MONITOR_GROUPS = [
       { key: "personalplanung", label: "Personalplanung" },
       { key: "personalmonitor", label: "Personalübersicht" },
       { key: "urlaubsliste", label: "Urlaubsliste" },
-      { key: "pflegehilfe", label: "Pflegehilfe", external: true },
     ],
   },
   {
@@ -75,6 +74,7 @@ export function getMonitorGroup(view) {
 
 export function getMonitorStartView(params, authenticatedPortal) {
   const requested = params.get("view");
+  if (requested==="pflegehilfe") return authenticatedPortal?OVERVIEW_VIEW:"annahme";
   if (requested) return requested;
   // Never change a dedicated display, takeover, station or fixed-mode startup.
   const dedicated = ["fixed", "station", "mode", "display"].some((key) => params.has(key));
@@ -93,3 +93,4 @@ export function canOpenMonitorView(view, permissions){
 export function getVisibleMonitorGroups(permissions){
   return MONITOR_GROUPS.map(group=>({...group,items:group.items.filter(item=>canOpenMonitorView(item.key,permissions))})).filter(group=>group.items.length>0);
 }
+
