@@ -1,4 +1,4 @@
-import {daysOfMonth, kmDiff} from "./fleet-logbook.js";
+import {daysOfMonth, kmDiff, GPS_WORK_SOURCE} from "./fleet-logbook.js";
 import {routeIds} from "./fleet-planning.js";
 const filled=v=>v!==null&&v!==undefined&&v!=="";
 const hour=v=>filled(v)&&Number.isFinite(Number(v))&&Number(v)>=0?Number(v):null;
@@ -20,7 +20,7 @@ export function monthlyWorkdays(month,trips,tours){
     return {date,task:day.map(r=>r.route).filter(Boolean).join(" / "),before:day.length===1?(excelCompany(day[0].company_before_hours,day[0].work_time_source)??(day[0].work_time_source?null:tour?.company_before_hours)??""):"",
       start1:clock(day[0]?.start_time),end1:clock(day[0]?.end_time),start2:clock(day[1]?.start_time),end2:clock(day[1]?.end_time),
       pause:day.length===1?(day[0].pause_hours??(!day[0].work_time_source&&complete?0.5:"")):"",after:day.length===1?(excelCompany(day[0].company_after_hours,day[0].work_time_source)??(day[0].work_time_source?null:tour?.company_after_hours)??""):"",diet:"",sourceCount:day.length,
-      issue:day.length>2?"Mehr als zwei Fahrten – Original-Fahrtenbuch prüfen":day.length&&!complete?"Zeitpaar fehlt":day.length===1&&day[0].work_time_source===EXCEL_WORK_SOURCE?"Excel Dezember":day.length&&!tour?"AZ Firma manuell bestätigen":day.length?"Vorbelegung prüfen":""};
+      issue:day.length>2?"Mehr als zwei Fahrten – Original-Fahrtenbuch prüfen":day.length&&!complete?"Zeitpaar fehlt":day.some(r=>r.work_time_source===GPS_WORK_SOURCE)?"GPS vorläufig – Zeiten und Diäten prüfen":day.length===1&&day[0].work_time_source===EXCEL_WORK_SOURCE?"Excel Dezember":day.length&&!tour?"AZ Firma manuell bestätigen":day.length?"Vorbelegung prüfen":""};
   });
 }
 export function monthlyHours(row){
