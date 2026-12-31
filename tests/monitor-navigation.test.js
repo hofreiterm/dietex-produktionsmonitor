@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { MONITOR_GROUPS, OVERVIEW_VIEW, getMonitorGroup, getMonitorStartView, getVisibleMonitorGroups, canOpenMonitorView } from "../src/monitor-navigation.js";
 
 test("Every existing interactive menu item remains reachable once", () => {
-  const expected = ["annahme", "waschplan", "monitor", "stammdaten", "leitung", "personalplanung", "personalmonitor", "urlaubsliste", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub","benutzerverwaltung","fahrtenbuch"];
+  const expected = ["annahme", "waschplan", "monitor", "stammdaten", "leitung", "personalplanung", "personalmonitor", "urlaubsliste", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub","benutzerverwaltung","fahrtenbuch"];
   const items = MONITOR_GROUPS.flatMap((group) => group.items);
   assert.deepEqual(items.map((item) => item.key).sort(), expected.sort());
   assert.equal(new Set(items.map((item) => item.key)).size, items.length);
-  assert.deepEqual(items.filter((item) => item.external).map((item) => item.key), ["pflegehilfe"]);
+  assert.deepEqual(items.filter((item) => item.external).map((item) => item.key), []);
   for (const group of MONITOR_GROUPS) {
     assert.equal(getMonitorGroup(group.key), group);
     for (const item of group.items) assert.equal(getMonitorGroup(item.key), group);
@@ -25,7 +25,7 @@ test("Overview is the default only in the authenticated interactive application"
 });
 
 test("Explicit links including old kiosk and personnel routes keep their requested view", () => {
-  for (const view of ["uebernahme", "annahme", "monitor", "station", "waschplan", "touren", "expedit", "personaldisplay", "urlaubsliste", "personalplanung", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "pflegehilfe", "uebersicht", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub"]) {
+  for (const view of ["uebernahme", "annahme", "monitor", "station", "waschplan", "touren", "expedit", "personaldisplay", "urlaubsliste", "personalplanung", "warenverfolgung", "auftragsverfolgung", "bearbeitungsvorschau", "interneverrechnung", "uebersicht", "fuhrpark", "wochenplanung", "fahrerstamm", "tourenstamm", "fahrerurlaub"]) {
     for (const authenticated of [true, false]) {
       assert.equal(getMonitorStartView(new URLSearchParams("view=" + view), authenticated), view);
     }
@@ -46,4 +46,8 @@ test("Administrative navigation only appears with a real administrator permissio
   assert.equal(canOpenMonitorView("wochenplanung",{fleetRead:true}),true);
   assert.equal(canOpenMonitorView("annahme",null),true);
   assert.equal(canOpenMonitorView("waschplan",null),true);
+});
+test("Removed Pflegehilfe has no navigation item and old links return to overview",()=>{
+ assert.equal(getMonitorStartView(new URLSearchParams("view=pflegehilfe"),true),OVERVIEW_VIEW);
+ assert.equal(getMonitorGroup("pflegehilfe"),undefined);
 });

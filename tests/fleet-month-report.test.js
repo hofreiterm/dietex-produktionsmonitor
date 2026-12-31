@@ -5,8 +5,8 @@ const tour={id:"t",code:"400",company_before_hours:0.5,company_after_hours:0.5};
 test("Monatsentwurf verwendet nur tatsächliche Fahrten und markiert Vorschlagswerte",()=>{
   const vals=monthlyWorkdays("2026-12",[{trip_date:"2026-12-01",route:"400",start_time:"06:00",end_time:"14:00"}],[tour]);
   assert.equal(vals.length,31);
-  assert.deepEqual(monthlyHours(vals[0]),{travel:7.5,company:1,total:8.5});
-  assert.deepEqual(monthlyHours(vals[1]),{travel:null,company:null,total:null});
+  assert.deepEqual(monthlyHours(vals[0]),{travel:7.5,company:1,total:8.5,diet:18.75});
+  assert.deepEqual(monthlyHours(vals[1]),{travel:null,company:null,total:null,diet:null});
   assert.equal(vals[0].diet,"");
   assert.equal(vals[1].task,"");
 });
@@ -27,4 +27,12 @@ test("Kilometerübersicht kennzeichnet fehlende KM und offene Fahrzeuge",()=>{
   assert.equal(rows.find(r=>r.key==="v").km,50);
   assert.equal(rows.find(r=>r.key==="v").missing,1);
   assert.equal(rows.find(r=>r.key==="unknown").km,null);
+});
+test("Excel: historical zero break and blank Linz company times are preserved",async()=>{
+ const {tripWorkHours}=await import("../src/fleet-month-report.js");
+ const trip={trip_date:"2026-12-01",route:"400",start_time:"06:00",end_time:"14:15",company_before_hours:null,company_after_hours:null,pause_hours:0,work_time_source:"excel_2026_12"};
+ assert.deepEqual(tripWorkHours(trip),{travel:8.25,company:0,total:8.25,diet:20.625});
+ const row=monthlyWorkdays("2026-12",[trip],[tour])[0];assert.equal(row.pause,0);assert.equal(row.before,0);assert.equal(row.after,0);assert.deepEqual(monthlyHours(row),tripWorkHours(trip));
+ assert.equal(tripWorkHours({...trip,work_time_source:null}).total,null);
+ assert.equal(tripWorkHours({...trip,end_time:null}).diet,null);
 });

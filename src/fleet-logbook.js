@@ -1,4 +1,4 @@
-export const TRIP_FIELDS="id,driver_id,trip_date,vehicle_id,vehicle_label,route,start_time,end_time,km_start,km_end,notes,archived_at,updated_at";
+export const TRIP_FIELDS="id,driver_id,trip_date,vehicle_id,vehicle_label,route,start_time,end_time,km_start,km_end,notes,company_before_hours,company_after_hours,pause_hours,work_time_source,archived_at,updated_at";
 export function monthBounds(month){
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error("Bitte einen gültigen Monat auswählen.");
   const [y,m]=month.split("-").map(Number);
@@ -12,6 +12,7 @@ export function daysOfMonth(month){
 }
 export function kmDiff(row){return row.km_start==null||row.km_start===""||row.km_end==null||row.km_end===""?null:Number(row.km_end)-Number(row.km_start);}
 const km=v=>{if(v==null||v==="")return null;if(!/^\d+$/.test(String(v))||Number(v)>9999999)throw Error("Kilometerstand: Bitte ganze, nicht negative Kilometer eingeben.");return Number(v);};
+const hours=v=>{if(v==null||v==="")return null;const n=Number(v);if(!Number.isFinite(n)||n<0||n>24)throw Error("Arbeits- und Pausenstunden: 0 bis 24 eingeben.");return n;};
 const time=v=>{if(!v)return null;const t=String(v).slice(0,5);if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))throw Error("Bitte gültige Uhrzeiten eingeben.");return t;};
 export function tripPayload(draft,driver,month,vehicles){
   if(!driver)throw Error("Bitte Fahrer auswählen.");
@@ -23,9 +24,13 @@ export function tripPayload(draft,driver,month,vehicles){
   if(notes.length>500)throw Error("Bemerkung: maximal 500 Zeichen.");
   const ks=km(draft.km_start),ke=km(draft.km_end);
   if(ks!=null&&ke!=null&&ke<ks)throw Error("Kilometerstand Ende darf nicht kleiner als Start sein.");
-  return {driver_id:driver,trip_date:draft.trip_date,vehicle_id:vehicle?.id??null,vehicle_label:vehicle?(draft.id&&draft.vehicle_id===draft.original_vehicle_id?draft.vehicle_label:vehicle.registration_plate):null,route,start_time:time(draft.start_time),end_time:time(draft.end_time),km_start:ks,km_end:ke,notes:notes||null};
+  const before=hours(draft.company_before_hours),after=hours(draft.company_after_hours),pause=hours(draft.pause_hours);
+  const changed=Boolean(draft.id)&&[["company_before_hours",before],["company_after_hours",after],["pause_hours",pause]].some(([k,v])=>v!==(draft.original_work_time?.[k]??null));
+  const source=changed||(!draft.id&&[before,after,pause].some(v=>v!==null))?"manual":draft.work_time_source??null;
+  return {company_before_hours:before,company_after_hours:after,pause_hours:pause,work_time_source:source,driver_id:driver,trip_date:draft.trip_date,vehicle_id:vehicle?.id??null,vehicle_label:vehicle?(draft.id&&draft.vehicle_id===draft.original_vehicle_id?draft.vehicle_label:vehicle.registration_plate):null,route,start_time:time(draft.start_time),end_time:time(draft.end_time),km_start:ks,km_end:ke,notes:notes||null};
 }
 export function printRows(month,rows,blank=false){
   if(blank)return daysOfMonth(month).map(trip_date=>({trip_date}));
   return [...rows].sort((a,b)=>a.trip_date.localeCompare(b.trip_date)||String(a.start_time||"").localeCompare(String(b.start_time||"")));
 }
+

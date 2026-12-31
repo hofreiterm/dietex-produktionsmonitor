@@ -164,13 +164,15 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
   for(let di=0;di<6;di++){
     if(holidays.includes(di))continue;
     const day=shiftDate(week,di),occupied=new Set(),covered=new Set();
-    for(const col of plan.columns){const cell=col.days[di];for(const id of cellVehicleIds(cell))occupied.add(id);for(const id of fleetCellTourIds(cell,tours))covered.add(id);}
-    const unresolved=plan.columns.some(col=>hasUnresolvedVehicle(col.days[di],vehicles));
+    for(const col of plan.columns){const cell=col.days[di];for(const id of cellVehicleIds(cell))occupied.add(id);for(const v of mentionedFleetVehicles(cell.text,vehicles))occupied.add(v.id);for(const code of vehicleReferenceCodes(cell.text))for(const v of activeVehicles.filter(v=>v.registration_plate?.match(/\d+/)?.[0]===code))occupied.add(v.id);for(const id of fleetCellTourIds(cell,tours))covered.add(id);}
+    const unresolved=plan.columns.some(col=>{const cell=col.days[di];return hasUnresolvedVehicle(cell,vehicles)&&(vehicleReferenceCodes(cell.text).some(code=>!activeVehicles.some(v=>v.registration_plate?.match(/\d+/)?.[0]===code))||/\(\s*peugeot\s*\)/i.test(cell.text));});
+    if(plan.columns.some(col=>hasUnresolvedVehicle(col.days[di],vehicles)))warnings.push(WEEKDAYS[di]+": Fahrzeugkurzzeichen prüfen; alle erkennbaren möglichen Fahrzeuge wurden reserviert.");
     const displaced=new Set(reconciled.conflicts.filter(c=>c.dayIndex===di).flatMap(c=>fleetCellTourIds(c.cell,tours)));
     for(const c of reconciled.conflicts.filter(c=>c.dayIndex===di&&isWork(c.cell)&&!fleetCellTourIds(c.cell,tours).length))unassigned.push(WEEKDAYS[di]+" · "+c.text+": Aufgehobene manuelle Einteilung bitte neu zuordnen.");
     const jobs=tours.filter(t=>t.active&&((t.weekdays||[]).includes(di)||displaced.has(t.id))&&!covered.has(t.id));
     for(const id of displaced)if(!tours.some(t=>t.id===id&&t.active)&&!covered.has(id))unassigned.push(WEEKDAYS[di]+" · Nicht aktive Tour aus Abwesenheitskonflikt bitte klären.");
-    jobs.sort((a,b)=>Number(b.trailer_requirement!=="Kein")-Number(a.trailer_requirement!=="Kein")||String(a.code).localeCompare(String(b.code),"de",{numeric:true}));
+    const availability=t=>activeVehicles.filter(v=>v.planning_category===t.vehicle_class&&v.required_license&&!occupied.has(v.id)&&(t.trailer_requirement==="Kein"||v.tow_support===t.trailer_requirement)).length;
+    jobs.sort((a,b)=>Number(b.trailer_requirement!=="Kein")-Number(a.trailer_requirement!=="Kein")||availability(a)-availability(b)||String(a.planned_start_time||"99").localeCompare(String(b.planned_start_time||"99"))||String(a.code).localeCompare(String(b.code),"de",{numeric:true}));
     for(const tour of jobs){
       if(unresolved){unassigned.push(WEEKDAYS[di]+" · "+tour.code+": Bestehende Fahrzeugzuordnung zuerst klären.");continue;}
       const duration=hours(tour);
@@ -195,7 +197,7 @@ export function createFleetSuggestion({document,drivers,tours,vehicles,leaves,we
       }
       options.sort((a,b)=>a.score-b.score||a.driver.position-b.driver.position||a.driver.display_label.localeCompare(b.driver.display_label,"de"));
       const chosen=options[0];
-      if(!chosen){unassigned.push(WEEKDAYS[di]+" · "+tour.code+": Kein verfügbarer Fahrer mit passenden Klassen, Tagen und Stunden.");continue;}
+      if(!chosen){unassigned.push(WEEKDAYS[di]+" · "+tour.code+": Kein verfügbarer Fahrer mit bestätigten Klassen, Tagen und Stunden. Fehlende Stammdaten bzw. Abwesenheit prüfen.");continue;}
       const {col,vehicle,trailer,used}=chosen;
       col.days[di]={text:tourLabel(tour)+" ("+vehicle.registration_plate+")",vehicle_id:vehicle.id,vehicle_label:vehicle.registration_plate,tour_ids:[tour.id],trailer_id:trailer?.id||null,trailer_label:trailer?.registration_plate||null};
       used.days++;used.hours+=duration;occupied.add(vehicle.id);if(trailer)occupied.add(trailer.id);assigned++;
@@ -253,3 +255,4 @@ export function fleetSuggestionLeaves(leaves,changes){
   for(const c of changes)if(c.status&&!rows.has(c.employee_name+"|"+c.day))rows.set(c.employee_name+"|"+c.day,{day:c.day,employee_name:c.employee_name,status:c.status,assigned_by_planning:c.assigned_by_planning});
   return [...rows.values()];
 }
+

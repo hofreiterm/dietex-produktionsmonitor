@@ -25,6 +25,7 @@ const configuration={
   storniert:{title:"Storniert",label:"Storniert",hint:"Alle Teile storniert",style:"bg-slate-100 text-slate-600 border-slate-300",dot:"bg-slate-400"}
 };
 const onlyIssue=filiale=>filiale==="823";
+function ExpressBadge(){return <span className="ml-1 inline-flex rounded-full border border-amber-400 bg-amber-100 px-2 py-1 text-xs font-black text-amber-950">EXPRESS</span>;}
 function Ampel({status}) {
   const c=configuration[status]||configuration.offen;
   const label=c.label;
@@ -32,7 +33,7 @@ function Ampel({status}) {
 }
 const centralLabel=s=>s==="Wiener Neustadt"?"Wiener Neustadt · Automax": ["Bekleidung","Verpackungsware","Hemden"].includes(s)?"Lafnitz · "+s:(s||"Zentralscan");
 const rowKey=r=>[r.filiale,r.auftrag,r.auftragstag].join("|");
-const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden,teile_zentralgescannt,status_detail";
+const fields="filiale,auftrag,auftragstag,angenommen_am,erste_aktive_annahme,filialname,ruecklieferung_noetig,teile_gesamt,teile_aktiv,teile_storniert,teile_ausgegeben,teile_ausgabe_mit_zeit,letzte_ausgabe,alter_stunden,ausgabe_stunden,ampel,altdaten,last_success_at,teile_rueckgemeldet,teile_rueckbelegt,letzte_rueckmeldung,rueck_stunden,rueck_scan_angebunden,teile_zentralgescannt,status_detail,express";
 
 function ProcessFilter({label,value,onChange,scan=false,unknown=false}) {
   const options=[["","Alle"],["mindestens",scan?"Mindestens ein Teil gescannt":"Mindestens ein Teil ausgegeben"],["kein",scan?"Kein Scan belegt":"Keine Ausgabe belegt"],["teil","Teilweise"],["voll","Vollständig"],["offen","Noch nicht vollständig"]];
@@ -78,7 +79,7 @@ function OrderDetail({client,order,onClose,refresh}) {
   return <section className={panel+" border-blue-300 ring-1 ring-blue-100"} aria-label="Auftragsdetails">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><div className="flex items-center gap-2 text-xs font-bold text-blue-700"><MapPin size={14}/>{order.filialname} · {order.filiale}</div><h2 className="mt-1 text-2xl font-black">Auftrag {order.auftrag}</h2><p className="mt-1 text-sm text-slate-600">Annahme {ts(order.angenommen_am)} · {fmt(order.teile_aktiv)} aktive Teile{order.teile_storniert?" · "+fmt(order.teile_storniert)+" storniert":""}</p></div>
-      <div className="flex items-center gap-2"><Ampel status={order.status_detail}/><button type="button" aria-label="Auftragsdetails schließen" onClick={onClose} className={button}><X size={18}/></button></div>
+      <div className="flex items-center gap-2"><Ampel status={order.status_detail}/>{order.express&&<ExpressBadge/>}<button type="button" aria-label="Auftragsdetails schließen" onClick={onClose} className={button}><X size={18}/></button></div>
     </div>
     {order.altdaten&&<p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Altdaten: Nicht ausgegebene Einträge sind kein Nachweis für tatsächlich noch vorhandene Ware.</p>}
     {error?<p role="alert" className="mt-3 text-sm text-red-700">Auftragsdetails konnten nicht aktualisiert werden.</p>:!rows?<p className="mt-4 text-sm text-slate-500">Auftragsverlauf wird geladen …</p>:<>
@@ -110,13 +111,14 @@ export default function Auftragsverfolgung({client}) {
   const recentStart=shift(today,-30)<TRACKING_START?TRACKING_START:shift(today,-30);
   const [from,setFrom]=useState(recentStart),[to,setTo]=useState(today);
   const [branch,setBranch]=useState(""),[status,setStatus]=useState(""),[kind,setKind]=useState("auftrag");
+  const [express,setExpress]=useState("");
   const [central,setCentral]=useState(""),[returned,setReturned]=useState(""),[issued,setIssued]=useState("");
   const [needle,setNeedle]=useState(""),[query,setQuery]=useState("");
   const [sort,setSort]=useState("oldest"),[page,setPage]=useState(0),[refresh,setRefresh]=useState(0);
   const [branches,setBranches]=useState([]),[data,setData]=useState(null),[error,setError]=useState(false),[selected,setSelected]=useState(null);
   const detailAnchor=useRef(null);
   const limit=50,valid=(!from||from>=TRACKING_START)&&(!to||to>=TRACKING_START)&&(!from||!to||from<=to);
-  const key=JSON.stringify([from,to,branch,status,kind,query,sort,page,central,returned,issued]);
+  const key=JSON.stringify([from,to,branch,status,kind,query,sort,page,central,returned,issued,express]);
   const current=data?.key===key?data:null;
   useEffect(()=>{let active=true;client.from("warenverfolgung_filialen").select("filiale,name").order("name").then(({data,error})=>{if(active&&!error)setBranches(data||[])});return()=>{active=false}},[client,refresh]);
   useEffect(()=>{
@@ -130,6 +132,7 @@ export default function Auftragsverfolgung({client}) {
         if(to)q=q.lte("auftragstag",to);
         if(branch)q=q.eq("filiale",branch);
         if(status)q=q.eq("status_detail",status);
+        if(express)q=q.eq("express",express==="yes");
         q=applyStationFilters(q,{central,returned,issued});
         if(query)q=q.ilike(kind==="auftrag"?"auftrag":"suchtext","%"+query+"%");
         if(sort==="returnDuration")q=q.order("rueck_stunden",{ascending:false,nullsFirst:false});
@@ -183,8 +186,8 @@ export default function Auftragsverfolgung({client}) {
         <div className="flex flex-wrap items-end gap-3">
           <ProcessFilter label="Zentrale gescannt" value={central} onChange={changed(setCentral)} scan/>
           <ProcessFilter label="Rückkehr gescannt" value={returned} onChange={changed(setReturned)} scan unknown/>
-          <ProcessFilter label="Teile ausgegeben" value={issued} onChange={changed(setIssued)}/>
-          <button type="button" className={button} onClick={()=>{setCentral("");setReturned("");setIssued("");setStatus("");setPage(0);setSelected(null)}}>Statusfilter zurücksetzen</button>
+          <label className="grid gap-1 text-xs font-bold text-slate-600">Express<select className={control} value={express} onChange={e=>changed(setExpress)(e.target.value)}><option value="">Alle Aufträge</option><option value="yes">Nur Express</option><option value="no">Ohne erkannten Expressartikel</option></select></label><ProcessFilter label="Teile ausgegeben" value={issued} onChange={changed(setIssued)}/>
+          <button type="button" className={button} onClick={()=>{setCentral("");setReturned("");setIssued("");setExpress("");setStatus("");setPage(0);setSelected(null)}}>Statusfilter zurücksetzen</button>
         </div>
         <p className="mt-2 text-xs text-slate-500">Die Filter beziehen sich auf aktive Teile. Fehlender Scan bedeutet fehlenden Nachweis, nicht zwingend fehlende Bearbeitung. Für Pottendorf ist nur die Kundenausgabe vorgesehen; Lafnitz hat keine Rücklieferungswarnung.</p>
       </div>
@@ -192,7 +195,7 @@ export default function Auftragsverfolgung({client}) {
       {!current&&!error?<p className="p-3 text-sm text-slate-500">Aufträge werden geladen …</p>:current&&!current.rows.length?<p className="p-3 text-sm text-slate-500">Keine Aufträge zu diesen Filtern.</p>:current&&<div className="overflow-x-auto"><table className="w-full text-left text-sm whitespace-nowrap">
         <thead className="bg-slate-100 text-slate-600"><tr>{["Ampel","Auftrag","Filiale","Annahme","Zentrale gescannt","Rückkehr gescannt","Teile ausgegeben","Dauer / Alter","Datenstand",""].map((x,i)=><th key={i} className="p-3">{x}</th>)}</tr></thead>
         <tbody>{current.rows.map(r=><tr key={rowKey(r)} className={"cursor-pointer border-b last:border-b-0 hover:bg-blue-50 "+(shown&&rowKey(shown)===rowKey(r)?"bg-blue-50":"")} onClick={()=>selectOrder(r)}>
-          <td className="p-3"><Ampel status={r.status_detail}/>{r.altdaten&&<span className="ml-1 text-xs text-slate-500">Altdaten</span>}</td><td className="p-3"><button type="button" className="font-black text-blue-700 underline-offset-2 hover:underline" onClick={e=>{e.stopPropagation();selectOrder(r)}}>{r.auftrag}</button></td><td className="p-3 font-semibold">{r.filialname}</td><td className="p-3 tabular-nums">{ts(r.angenommen_am)}</td>
+          <td className="p-3"><Ampel status={r.status_detail}/>{r.express&&<ExpressBadge/>}{r.altdaten&&<span className="ml-1 text-xs text-slate-500">Altdaten</span>}</td><td className="p-3"><button type="button" className="font-black text-blue-700 underline-offset-2 hover:underline" onClick={e=>{e.stopPropagation();selectOrder(r)}}>{r.auftrag}</button></td><td className="p-3 font-semibold">{r.filialname}</td><td className="p-3 tabular-nums">{ts(r.angenommen_am)}</td>
           <td className="p-3">{onlyIssue(r.filiale)?<span className="text-xs text-slate-500">Nicht vorgesehen</span>:<span className={"font-bold "+(r.teile_zentralgescannt>0?"text-blue-700":"text-slate-700")}>{fmt(r.teile_zentralgescannt)} / {fmt(r.teile_aktiv)}</span>}</td>
           <td className="p-3">{onlyIssue(r.filiale)?<span className="text-xs text-slate-500">Nicht vorgesehen</span>:<><span className="font-bold">{fmt(r.teile_rueckgemeldet)} / {fmt(r.teile_aktiv)}</span>{r.teile_rueckbelegt>r.teile_rueckgemeldet&&<div className="text-xs text-slate-500">+{fmt(r.teile_rueckbelegt-r.teile_rueckgemeldet)} durch Ausgabe belegt</div>}{!r.rueck_scan_angebunden&&<div className="text-xs text-slate-500">Keine Fertigmeldungen vorhanden</div>}</>}</td><td className="p-3"><span className="font-bold">{fmt(r.teile_ausgegeben)} / {fmt(r.teile_aktiv)}</span>{r.teile_storniert>0&&<span className="ml-2 text-xs text-slate-500">+{r.teile_storniert} storniert</span>}</td>
           <td className="p-3 tabular-nums font-semibold">{r.ampel==="gruen"?(r.rueck_stunden!=null?duration(r.rueck_stunden):r.ausgabe_stunden!=null?duration(r.ausgabe_stunden):onlyIssue(r.filiale)?"Ohne Ausgabezeit":"Ohne Rückkehrzeit"):r.ampel==="storniert"?"–":duration(r.alter_stunden)}<div className="text-xs font-normal text-slate-500">{r.ampel==="gruen"?(r.rueck_stunden!=null?"bis Fertigmeldung":r.ausgabe_stunden!=null?(onlyIssue(r.filiale)?"bis Ausgabe":"bis Ausgabe (Rückkehrzeit unbekannt)"):""):r.ampel==="storniert"?"":"seit Annahme"}</div></td>
@@ -203,3 +206,4 @@ export default function Auftragsverfolgung({client}) {
     </div>}
   </section>;
 }
+

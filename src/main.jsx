@@ -6879,7 +6879,6 @@ const tourColumns = Object.entries(
               permissions={permissions}
               view={view}
               onNavigate={goToView}
-              onOpenCare={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}
             />
           )
         )}
@@ -6888,7 +6887,6 @@ const tourColumns = Object.entries(
             permissions={permissions}
             view={view}
             onNavigate={goToView}
-            onOpenCare={() => window.location.assign(externalAccessPortal ? "/pflegehilfe?portal=personalplanung" : "/pflegehilfe")}
           />
         )}
 
@@ -8069,7 +8067,6 @@ function ExternalAccessPortal() {
   const [password, setPassword] = useState("");
   const [recoveryMode, setRecoveryMode] = useState(isPasswordSetupLink);
   const [permission, setPermission] = useState({userId:null,state:"loading"});
-  const requestedCare = new URLSearchParams(window.location.search).get("view") === "pflegehilfe";
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
@@ -8123,7 +8120,6 @@ function ExternalAccessPortal() {
     return ()=>{active=false;window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);window.clearInterval(timer);};
   }, [userId]);
   const allowed = !!userId && permission.userId === userId && permission.state === "allowed";
-  useEffect(()=>{ if(allowed&&!recoveryMode&&requestedCare)window.location.replace("/pflegehilfe"); },[allowed,recoveryMode,requestedCare]);
 
   const signIn = async (event) => {
     event.preventDefault();
@@ -8234,7 +8230,7 @@ function ExternalAccessPortal() {
     );
   }
 
-  if (allowed) return requestedCare?<div className="p-6">Pflegehilfe wird geöffnet …</div>:<App authenticatedPortal permissions={permission} />;
+  if (allowed) return <App authenticatedPortal permissions={permission} />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-900">
