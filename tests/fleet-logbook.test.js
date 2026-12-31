@@ -10,3 +10,10 @@ test("Historical import can retain genuine departure and return without inventin
  assert.equal(p.vehicle_id,null);assert.equal(p.vehicle_label,null);assert.equal(p.start_time,"06:30");assert.equal(kmDiff(p),null);
  assert.throws(()=>tripPayload({...d,vehicle_id:"unknown"},"d","2026-12",v));
 });
+
+test("GPS estimates remain provisional during edits until explicit confirmation",()=>{
+ const gps={...d,id:"trip",work_time_source:"texroute_gps",company_before_hours:0.5,company_after_hours:0.5,pause_hours:0.5};
+ assert.equal(tripPayload({...gps,pause_hours:0.75},"d","2026-12",v).work_time_source,"texroute_gps");
+ assert.equal(tripPayload({...gps,gps_verified:true},"d","2026-12",v).work_time_source,"manual");
+ assert.throws(()=>tripPayload({...gps,end_time:"",gps_verified:true},"d","2026-12",v));
+});
