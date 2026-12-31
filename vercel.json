@@ -2,15 +2,8 @@
   "functions": {
     "api/pflegehilfe.js": { "maxDuration": 120 }
   },
+  "redirects": [{"source":"/pflegehilfe/:path*","destination":"/?view=uebersicht","permanent":false}],
   "rewrites": [
-    {
-      "source": "/pflegehilfe",
-      "destination": "/pflegehilfe/index.html"
-    },
-    {
-      "source": "/pflegehilfe/",
-      "destination": "/pflegehilfe/index.html"
-    },
     {
       "source": "/personaldisplay/:shift",
       "destination": "/index.html"
