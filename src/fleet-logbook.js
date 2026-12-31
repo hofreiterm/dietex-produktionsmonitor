@@ -1,3 +1,4 @@
+export const GPS_WORK_SOURCE="texroute_gps";
 export const TRIP_FIELDS="id,driver_id,trip_date,vehicle_id,vehicle_label,route,start_time,end_time,km_start,km_end,notes,company_before_hours,company_after_hours,pause_hours,work_time_source,archived_at,updated_at";
 export function monthBounds(month){
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error("Bitte einen gültigen Monat auswählen.");
@@ -26,8 +27,11 @@ export function tripPayload(draft,driver,month,vehicles){
   if(ks!=null&&ke!=null&&ke<ks)throw Error("Kilometerstand Ende darf nicht kleiner als Start sein.");
   const before=hours(draft.company_before_hours),after=hours(draft.company_after_hours),pause=hours(draft.pause_hours);
   const changed=Boolean(draft.id)&&[["company_before_hours",before],["company_after_hours",after],["pause_hours",pause]].some(([k,v])=>v!==(draft.original_work_time?.[k]??null));
-  const source=changed||(!draft.id&&[before,after,pause].some(v=>v!==null))?"manual":draft.work_time_source??null;
-  return {company_before_hours:before,company_after_hours:after,pause_hours:pause,work_time_source:source,driver_id:driver,trip_date:draft.trip_date,vehicle_id:vehicle?.id??null,vehicle_label:vehicle?(draft.id&&draft.vehicle_id===draft.original_vehicle_id?draft.vehicle_label:vehicle.registration_plate):null,route,start_time:time(draft.start_time),end_time:time(draft.end_time),km_start:ks,km_end:ke,notes:notes||null};
+  const gps=draft.work_time_source===GPS_WORK_SOURCE;
+  const start=time(draft.start_time),end=time(draft.end_time);
+  if(gps&&draft.gps_verified&&(!start||!end||end<start))throw Error("Für die Bestätigung bitte beide gültigen Uhrzeiten eingeben.");
+  const source=gps?(draft.gps_verified?"manual":GPS_WORK_SOURCE):changed||(!draft.id&&[before,after,pause].some(v=>v!==null))?"manual":draft.work_time_source??null;
+  return {company_before_hours:before,company_after_hours:after,pause_hours:pause,work_time_source:source,driver_id:driver,trip_date:draft.trip_date,vehicle_id:vehicle?.id??null,vehicle_label:vehicle?(draft.id&&draft.vehicle_id===draft.original_vehicle_id?draft.vehicle_label:vehicle.registration_plate):null,route,start_time:start,end_time:end,km_start:ks,km_end:ke,notes:notes||null};
 }
 export function printRows(month,rows,blank=false){
   if(blank)return daysOfMonth(month).map(trip_date=>({trip_date}));

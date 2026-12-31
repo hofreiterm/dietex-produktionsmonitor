@@ -36,3 +36,14 @@ test("Excel: historical zero break and blank Linz company times are preserved",a
  assert.equal(tripWorkHours({...trip,work_time_source:null}).total,null);
  assert.equal(tripWorkHours({...trip,end_time:null}).diet,null);
 });
+
+test("GPS estimates use Excel formula and remain marked in the monthly draft",async()=>{
+ const {tripWorkHours}=await import("../src/fleet-month-report.js");
+ const trip={trip_date:"2026-12-29",route:"400",start_time:"05:34",end_time:"17:21",company_before_hours:0.5,company_after_hours:0.5,pause_hours:0.5,work_time_source:"texroute_gps"};
+ const row=monthlyWorkdays("2026-12",[trip],[tour])[28];
+ assert.match(row.issue,/GPS vorläufig/);
+ assert.equal(monthlyHours(row).travel,11.28);
+ assert.equal(monthlyHours(row).total,12.28);
+ assert.equal(monthlyHours(row).diet.toFixed(2),"28.21");
+ assert.deepEqual(monthlyHours(row),tripWorkHours(trip));
+});
