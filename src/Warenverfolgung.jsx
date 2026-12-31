@@ -205,7 +205,7 @@ function ScanDashboard({client}) {
       </div>}
     </div>
     {summary&&<div className={panel}><h3 className="mb-3 text-lg font-black">Letzte Scans im Zeitraum</h3><p className="mb-2 text-xs text-slate-500">Maximal 100 neueste Datensätze.</p><ScanTable rows={summary.recent}/></div>}
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Warenstatus und Fristen:</strong> Wiener Neustadt: zunächst eigene Ware aus AUTOMAX-Fertigmeldungen; Verpackung fremder Filialartikel noch nicht verifiziert.  Lafnitz meldet Annahme und Kassenausgabe; dort ist kein Rücklieferungsscan erforderlich. Fehlende Zentralscans sind kein Nachweis für fehlende Bearbeitung (z. B. lokale Leistungen, ältere Daten). Die 7-Tage-Warnungen bleiben bis zur Prüfung der Datenabdeckung und Artikelzuordnung deaktiviert. DTScan-Suchen und Automax-Fertigmeldungen belegen nicht automatisch eine tatsächliche Auslieferung.</div>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Warenstatus und Fristen:</strong> Wiener Neustadt: zunächst eigene Ware aus AUTOMAX-Fertigmeldungen; Verpackung fremder Filialartikel noch nicht verifiziert.  Lafnitz meldet Annahme und Kassenausgabe; dort ist kein Rücklieferungsscan erforderlich. Fehlende Zentralscans sind kein Nachweis für fehlende Bearbeitung (z. B. lokale Leistungen, ältere Daten). Die Auftragsampel verwendet 6/8 Tage ab Annahme. Getrennte Abschnittsalarme bleiben bis zur Prüfung der Datenabdeckung und Artikelzuordnung deaktiviert. DTScan-Suchen und Automax-Fertigmeldungen belegen nicht automatisch eine tatsächliche Auslieferung.</div>
   </section>;
 }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, Clock3, MapPin, Search, X } from "lucide-react";
 import { branchFields } from "./Filialverfolgung.jsx";
+import { applyStationFilters, scanIntervalHours } from "./scan-process.js";
 
 const panel="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm";
 const control="min-h-10 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -11,7 +12,7 @@ const austriaDay=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Vienna",y
 const TRACKING_START="2026-12-18";
 const shift=(day,n)=>{const d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
 const duration=h=>h==null?"–":Number(h)<24?Number(h).toLocaleString("de-AT",{maximumFractionDigits:1})+" h":(Number(h)/24).toLocaleString("de-AT",{maximumFractionDigits:1})+" Tage";
-const between=(a,b)=>a&&b?duration((Date.parse(b+"Z")-Date.parse(a+"Z"))/3600000):"–";
+const between=(a,b)=>duration(scanIntervalHours(a,b));
 const configuration={
   abholbereit:{title:"Grün",label:"Abholbereit",hint:"Alle aktiven Teile fertig gemeldet, noch keine Ausgabe",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
   teilweise_abgeholt:{title:"Grün",label:"Teilweise abgeholt",hint:"Alle aktiven Teile fertig oder ausgegeben; ein Teil bereits abgeholt",style:"bg-emerald-100 text-emerald-900 border-emerald-300",dot:"bg-emerald-600"},
@@ -95,7 +96,7 @@ function OrderDetail({client,order,onClose,refresh}) {
           <li><div className="font-semibold">{order.filialname} · angenommen</div><div className="text-xs text-slate-600">{ts(r.angenommen_am)}</div></li>
           {!r.storniert&&<>
             {!acceptanceAndIssue&&<><li><div className="font-semibold">{r.zentral_am?centralLabel(r.zentral_station):"Produktion nicht belegt"}</div><div className="text-xs text-slate-600">{r.zentral_am?ts(r.zentral_am)+" · nach "+between(r.angenommen_am,r.zentral_am):"Eigenproduktion / Wiener Neustadt möglich; kein Standortnachweis."}</div></li>
-            <li><div className="font-semibold">{r.rueck_am?order.filialname+" · fertig gemeldet":order.ruecklieferung_noetig?"Rücklieferung":"Eigenproduktion"}</div><div className="text-xs text-slate-600">{r.rueck_am?ts(r.rueck_am)+" · "+(r.rueck_typ==="Beleg"?"Belegmeldung":"Teilmeldung")+" · nach "+between(r.angenommen_am,r.rueck_am):r.abgeholt?"Ausgabe belegt; genauer Rückkehrzeitpunkt unbekannt":order.rueck_scan_angebunden?"Keine Fertigmeldung gefunden":order.ruecklieferung_noetig?"Fertigmeldungen noch nicht angebunden":"Kein Rücklieferungsscan erforderlich"}</div></li></>}
+            <li><div className="font-semibold">{r.rueck_am?order.filialname+" · fertig gemeldet":order.ruecklieferung_noetig?"Rücklieferung":"Eigenproduktion"}</div><div className="text-xs text-slate-600">{r.rueck_am?ts(r.rueck_am)+" · "+(r.rueck_typ==="Beleg"?"Belegmeldung":"Teilmeldung")+" · seit Annahme "+between(r.angenommen_am,r.rueck_am)+(r.zentral_am?" · seit Zentralscan "+between(r.zentral_am,r.rueck_am):""):r.abgeholt?"Ausgabe belegt; genauer Rückkehrzeitpunkt unbekannt":order.rueck_scan_angebunden?"Keine Fertigmeldung gefunden":order.ruecklieferung_noetig?"Fertigmeldungen noch nicht angebunden":"Kein Rücklieferungsscan erforderlich"}</div></li></>}
             <li><div className="font-semibold">{r.abgeholt?"Kundenausgabe · "+order.filialname:"Kundenausgabe nicht belegt"}</div><div className="text-xs text-slate-600">{r.abgeholt?(r.abgeholt_am?ts(r.abgeholt_am)+" · insgesamt "+between(r.angenommen_am,r.abgeholt_am):"Laut Kasse ausgegeben, ohne Zeitangabe"):acceptanceAndIssue?"Ausgabe noch nicht bestätigt; aktueller Standort unbekannt.":"Letzter belegter Schritt oben; aktueller Standort unbekannt."}</div></li>
           </>}
         </ol>
@@ -129,11 +130,7 @@ export default function Auftragsverfolgung({client}) {
         if(to)q=q.lte("auftragstag",to);
         if(branch)q=q.eq("filiale",branch);
         if(status)q=q.eq("status_detail",status);
-        for(const [column,value] of [["zentral_filter",central],["rueck_filter",returned],["ausgabe_filter",issued]]) {
-          if(value==="mindestens")q=q.in(column,["teil","voll"]);
-          else if(value==="offen")q=q.in(column,["kein","teil"]);
-          else if(value)q=q.eq(column,value);
-        }
+        q=applyStationFilters(q,{central,returned,issued});
         if(query)q=q.ilike(kind==="auftrag"?"auftrag":"suchtext","%"+query+"%");
         if(sort==="returnDuration")q=q.order("rueck_stunden",{ascending:false,nullsFirst:false});
         else if(sort==="duration")q=q.order("ausgabe_stunden",{ascending:false,nullsFirst:false});
@@ -158,7 +155,7 @@ export default function Auftragsverfolgung({client}) {
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-slate-500">{current?"Aktualisiert "+current.updated.toLocaleTimeString("de-AT"):""}</span><button type="button" className={button} onClick={()=>setRefresh(r=>r+1)}>Aktualisieren</button><button type="button" className={button} onClick={()=>client.auth.signOut({scope:"local"})}>Abmelden</button></div>
     </header>
     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">{(branch==="823"?["ausgegeben","ausgabe_offen"]:["abholbereit","teilweise_abgeholt","ausgegeben","offen","orange","rot"]).map(s=>{const c=configuration[s];return <button key={s} type="button" onClick={()=>changed(setStatus)(status===s?"":s)} aria-pressed={status===s} className={c.style+" rounded-2xl border p-4 text-left transition hover:shadow-md "+(status===s?"ring-2 ring-blue-600 ring-offset-2":"")}><div className="flex items-center gap-2 text-lg font-black"><span className={"h-3 w-3 rounded-full "+c.dot}/>{c.title}</div><div className="mt-1 text-sm font-semibold">{c.label}</div><div className="mt-1 text-xs">{c.hint}</div></button>})}</div>
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Stichtag 18.12.2026:</strong> Ältere Annahmen bleiben außerhalb der Auftragsverfolgung; Zentralscans werden weiterhin erfasst. Grün: Abholbereit = alle aktiven Teile fertig gemeldet, keine Ausgabe; Teilweise abgeholt = alle Teile fertig oder ausgegeben und mindestens ein Teil noch offen; Ausgegeben = alle aktiven Teile ausgegeben. Blau = Rückkehr noch nicht vollständig belegt, unter 6 Tagen. Zentrale gescannt und Rückkehr gescannt zählen jeweils eindeutig belegte aktive Teile, keine Mehrfachscans. Eine Kundenausgabe ohne Rückkehrscan zählt als Rückkehrnachweis für die Ampel, nicht als Rückkehrscan. Orange ab 6 Tagen, Rot ab 8 Tagen bei fehlendem Rückkehrnachweis. Pottendorf: nur Annahme und Kundenausgabe, ohne Rücklieferungsalarm. Eigenproduktion und Stornos bleiben separat.</div>
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Stichtag 18.12.2026:</strong> Ältere Annahmen bleiben außerhalb der Auftragsverfolgung; Zentralscans werden weiterhin erfasst. Grün: Abholbereit = alle aktiven Teile fertig gemeldet, keine Ausgabe; Teilweise abgeholt = alle Teile fertig oder ausgegeben und mindestens ein Teil noch offen; Ausgegeben = alle aktiven Teile ausgegeben. Blau = Rückkehr noch nicht vollständig belegt, unter 6 Tagen. Zentrale gescannt und Rückkehr gescannt zählen jeweils eindeutig belegte aktive Teile, keine Mehrfachscans. Eine Kundenausgabe ohne Rückkehrscan zählt als Rückkehrnachweis für die Ampel, nicht als Rückkehrscan. Orange ab 6 Tagen, Rot ab 8 Tagen bei fehlendem Rückkehrnachweis. Pottendorf: nur Annahme und Kundenausgabe, ohne Rücklieferungsalarm. Lafnitz: Eigenproduktion, keine Rücklieferungswarnung. Die angezeigte Ampel misst das Gesamtalter ab Annahme; einzelne Abschnittszeiten werden nur bei belegten Scans angezeigt. Eigenproduktion und Stornos bleiben separat.</div>
     <div className={panel}>
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs font-bold text-slate-600">Filiale<select className={control} value={branch} onChange={e=>{changed(setBranch)(e.target.value);if(e.target.value==="823"&&!(["","ausgegeben","ausgabe_offen","storniert"].includes(status)))setStatus("");if(e.target.value&&e.target.value!=="823"&&status==="ausgabe_offen")setStatus("");}}><option value="">Alle Filialen</option>{branches.map(b=><option key={b.filiale} value={b.filiale}>{b.name} ({b.filiale})</option>)}</select></label>
@@ -189,7 +186,7 @@ export default function Auftragsverfolgung({client}) {
           <ProcessFilter label="Teile ausgegeben" value={issued} onChange={changed(setIssued)}/>
           <button type="button" className={button} onClick={()=>{setCentral("");setReturned("");setIssued("");setStatus("");setPage(0);setSelected(null)}}>Statusfilter zurücksetzen</button>
         </div>
-        <p className="mt-2 text-xs text-slate-500">Die Filter beziehen sich auf aktive Teile. Für Pottendorf ist nur die Kundenausgabe vorgesehen.</p>
+        <p className="mt-2 text-xs text-slate-500">Die Filter beziehen sich auf aktive Teile. Fehlender Scan bedeutet fehlenden Nachweis, nicht zwingend fehlende Bearbeitung. Für Pottendorf ist nur die Kundenausgabe vorgesehen; Lafnitz hat keine Rücklieferungswarnung.</p>
       </div>
       {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">Aufträge konnten nicht aktualisiert werden. {current?"Letzter erfolgreicher Stand: "+current.updated.toLocaleTimeString("de-AT"):"Bitte erneut versuchen."}</p>}
       {!current&&!error?<p className="p-3 text-sm text-slate-500">Aufträge werden geladen …</p>:current&&!current.rows.length?<p className="p-3 text-sm text-slate-500">Keine Aufträge zu diesen Filtern.</p>:current&&<div className="overflow-x-auto"><table className="w-full text-left text-sm whitespace-nowrap">

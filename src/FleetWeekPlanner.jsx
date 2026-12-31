@@ -3,66 +3,13 @@ import {CalendarDays,ChevronLeft,ChevronRight,Copy,Download,MessageCircle,Plus,R
 import {DRIVER_FIELDS,TOUR_FIELDS,VEHICLE_FIELDS,createFleetSuggestion,tourLabel,reconcileFleetLeave,copyFleetWeekPlan,isAbsenceOrFree,selectFleetTour,selectFleetVehicle,fleetManualText,fleetCellTourIds,fleetDayUsage,fleetAssignmentConflicts,formatPlannedStart,licenseMeetsRequirement,fleetLeaveStatus,fleetLeaveChanges,projectFleetLeaves,fleetSuggestionLeaves,fleetStartLabel,outstandingFleetTours} from "./fleet-planning.js";
 import {austrianHoliday} from "./personnel-leave.js";
 import {jsPDF} from "jspdf";
+import {createTeamPdf} from "./fleet-team-pdf.js";
 import {WEEKDAYS,monday,shiftDate,formatDate,weekTitle,emptyPlan,emptyColumn,validatePlan,blocks,FLEET_EXCEL_COLORS,fleetHeaderFill,fleetCellFill,assignmentText,hasUnresolvedVehicle} from "./fleet-week.js";
 const button="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-50";
 const primary="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50";
 const input="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none";
 const planFields="week_start,document,updated_at";
 const blankSlots=group=>Array.from({length:Math.max(0,4-group.length)},(_,i)=>i);
-
-function pdfPlan(week,plan,tours){
-  const pdf=new jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
-  const margin=10, pageWidth=pdf.internal.pageSize.getWidth(), pageHeight=pdf.internal.pageSize.getHeight();
-  const dayWidth=32, colWidth=(pageWidth-2*margin-dayWidth)/4;
-  let y=0;
-  const palette=FLEET_EXCEL_COLORS;
-  const fill=hex=>pdf.setFillColor(...[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)));
-  function heading(){
-    pdf.setTextColor(0,0,0);pdf.setFont("helvetica","bold");pdf.setFontSize(15);
-    fill(palette.header);pdf.rect(margin,6,pageWidth-2*margin,10,"F");
-    pdf.text("DieTex · Toureneinteilung",margin+2,13);
-    pdf.setFontSize(10);pdf.text(weekTitle(week),margin,23);
-    y=28;
-  }
-  heading();
-  for(const group of blocks(plan.columns)){
-    pdf.setFontSize(9);pdf.setFont("helvetica","bold");
-    const header=group.map(col=>pdf.splitTextToSize(col.label,colWidth-4));
-    const headHeight=Math.max(11,...header.map(lines=>lines.length*4+4));
-    const rows=WEEKDAYS.map((day,index)=>{
-      const cells=group.map(col=>pdf.splitTextToSize([assignmentText(col.days[index]),fleetStartLabel(col.days[index],tours)?"Abfahrt (Stamm): "+fleetStartLabel(col.days[index],tours):null].filter(Boolean).join("\n"),colWidth-4));
-      return {day,cells,height:Math.max(13,...cells.map(lines=>lines.length*4+4))};
-    });
-    const h=headHeight+rows.reduce((total,row)=>total+row.height,0)+5;
-    if(y+h>pageHeight-margin && y>28){pdf.addPage();heading();}
-    function drawTableHeader(){
-      pdf.setDrawColor(0);pdf.setLineWidth(0.15);fill(palette.header);
-      pdf.rect(margin,y,dayWidth,headHeight,"FD");
-      pdf.setFontSize(9);pdf.setFont("helvetica","bold");pdf.text("Tag",margin+2,y+5);
-      group.forEach((col,i)=>{const x=margin+dayWidth+i*colWidth;fill(fleetHeaderFill(col.label));pdf.rect(x,y,colWidth,headHeight,"FD");pdf.text(header[i],x+colWidth/2,y+5,{align:"center"});});
-      fill(palette.normal);blankSlots(group).forEach(i=>pdf.rect(margin+dayWidth+(group.length+i)*colWidth,y,colWidth,headHeight,"FD"));
-      y+=headHeight;
-    }
-    drawTableHeader();
-    for(const [index,row] of rows.entries()){
-      if(y+row.height>pageHeight-margin){pdf.addPage();heading();drawTableHeader();}
-      fill(palette.weekday);pdf.rect(margin,y,dayWidth,row.height,"FD");
-      pdf.setFont("helvetica","bold");pdf.text(row.day,margin+2,y+5);
-      pdf.setFontSize(8);pdf.setFont("helvetica","normal");pdf.text(formatDate(shiftDate(week,index)),margin+2,y+9.5);
-      pdf.setFontSize(9);pdf.setFont("helvetica","bold");
-      group.forEach((col,i)=>{
-        const x=margin+dayWidth+i*colWidth;
-        fill(fleetCellFill(col.days[index],col.label));
-        pdf.rect(x,y,colWidth,row.height,"FD");if(row.cells[i].length)pdf.text(row.cells[i],x+colWidth/2,y+5,{align:"center"});
-      });
-      fill(palette.normal);blankSlots(group).forEach(i=>pdf.rect(margin+dayWidth+(group.length+i)*colWidth,y,colWidth,row.height,"FD"));
-      y+=row.height;
-    }
-    y+=5;
-  }
-  for(let page=1;page<=pdf.getNumberOfPages();page++){pdf.setPage(page);pdf.setFontSize(8);pdf.setTextColor(100,116,139);pdf.text("Seite "+page+" / "+pdf.getNumberOfPages(),pageWidth-margin,pageHeight-5,{align:"right"});}
-  return pdf;
-}
 
 function FleetCellChoices({cell,dayIndex,col,driver,tours,vehicles,dayUsage,busy,onChange,onClose}){
   const day=WEEKDAYS[dayIndex],ids=fleetCellTourIds(cell,tours),chosen=ids.length===1?ids[0]:"";
@@ -235,10 +182,10 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
       setEditingCell(null);setDocument(next);setSavedVersion(response.data.updated_at);setLeaves(projectedNow);setTouched(new Set());setDirty(false);setMessage({error:false,text:"Wocheneinteilung gespeichert."+(changes.length?" "+changes.length+" Abwesenheit(en) mit der Urlaubsliste abgeglichen.":"")});
     }catch{setMessage({error:true,text:"Woche konnte nicht gespeichert werden. Deine Eingaben bleiben erhalten."});}finally{finish();}
   }
-  function download(){if(!document||dirty||!savedVersion||absenceConflicts.length||absenceCheck.applied)return;pdfPlan(week,document,tours).save("Toureneinteilung_"+week+".pdf");}
+  function download(){if(!document||dirty||!savedVersion||absenceConflicts.length||absenceCheck.applied)return;createTeamPdf(jsPDF,week,document,tours,drivers,vehicles).save("Toureneinteilung_Team_"+week+".pdf");}
   async function share(){
     if(!document||dirty||!savedVersion||absenceConflicts.length||absenceCheck.applied)return;
-    const pdf=pdfPlan(week,document,tours), filename="Toureneinteilung_"+week+".pdf";
+    const pdf=createTeamPdf(jsPDF,week,document,tours,drivers,vehicles), filename="Toureneinteilung_Team_"+week+".pdf";
     try{
       const file=new File([pdf.output("blob")],filename,{type:"application/pdf"});
       if(navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
@@ -247,7 +194,7 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
     }catch(error){if(error?.name==="AbortError")return;}
     pdf.save(filename);
     window.open("https://web.whatsapp.com/","_blank","noopener,noreferrer");
-    setMessage({error:false,text:"PDF heruntergeladen. In WhatsApp den gewünschten Chat wählen und die PDF anhängen."});
+    setMessage({error:false,text:"Neutrales Team-PDF heruntergeladen. In WhatsApp den gewünschten Chat wählen und die PDF anhängen."});
   }
   return <section className="mx-auto max-w-[1800px]">
     <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -263,7 +210,7 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
         <div className="flex flex-wrap gap-2">
           {canEdit&&<><button type="button" className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={busy} onClick={generateSuggestion}>KI-Vorschlag erstellen</button><button type="button" className={primary} disabled={busy||(!dirty&&Boolean(savedVersion))} onClick={save}><Save size={17}/> Speichern</button><button type="button" className={button} disabled={busy} onClick={copyWeek}><Copy size={17}/> Vorwoche übernehmen</button><button type="button" className={button} disabled={busy||addDriver} onClick={()=>setAddDriver(true)}><Plus size={17}/> Fahrer hinzufügen</button></>}
 
-        </div><div className="flex flex-wrap items-center gap-2"><span className={dirty?"font-bold text-amber-800":"text-sm text-slate-500"}>{dirty?"Ungespeichert":savedVersion?"Gespeichert":"Neue Woche"}</span><button type="button" className={button} disabled={!savedVersion||dirty||busy||absenceConflicts.length>0||absenceCheck.applied>0} onClick={download}><Download size={17}/> PDF</button><button type="button" className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={!savedVersion||dirty||busy||absenceConflicts.length>0||absenceCheck.applied>0} onClick={share}><MessageCircle size={17}/> WhatsApp</button></div>
+        </div><div className="flex flex-wrap items-center gap-2"><span className={dirty?"font-bold text-amber-800":"text-sm text-slate-500"}>{dirty?"Ungespeichert":savedVersion?"Gespeichert":"Neue Woche"}</span><button type="button" className={button} disabled={!savedVersion||dirty||busy||absenceConflicts.length>0||absenceCheck.applied>0} onClick={download}><Download size={17}/> Team-PDF</button><button type="button" className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={!savedVersion||dirty||busy||absenceConflicts.length>0||absenceCheck.applied>0} onClick={share}><MessageCircle size={17}/> WhatsApp</button></div><p className="text-xs text-slate-500">Team-PDF und WhatsApp: nur Touren, Fahrer, Abfahrten und Fahrzeuge; ohne Abwesenheitsgründe und interne Notizen. Nicht zuordenbare Freitexteinträge bleiben intern sichtbar.</p>
       </div>
       {onNavigate&&<div className="mb-4 flex flex-wrap gap-2">{[["fahrerstamm","Mitarbeiterstamm"],["tourenstamm","Tourenstamm"],["fahrerurlaub","Urlaubsliste Fahrer"]].map(([key,label])=><button key={key} type="button" className={button} onClick={()=>onNavigate(key)}>{label}</button>)}</div>}
       {absenceConflicts.length>0&&<div role="alert" className="mb-4 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-950"><strong>{absenceConflicts.length} Konflikte mit der Urlaubsliste – vor PDF/WhatsApp klären.</strong><ul className="mt-2 list-disc pl-5">{absenceConflicts.map(c=><li key={c.driverId+c.date}>{formatDate(c.date)} · {c.driver}: {c.status} / {c.text||"Fahrzeug eingeteilt"} – neu einteilen.</li>)}</ul></div>}

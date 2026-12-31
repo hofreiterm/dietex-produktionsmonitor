@@ -1,4 +1,5 @@
 import React, {useEffect,useState} from "react";
+import { centralEvidence } from "./scan-process.js";
 
 export const branchFields="teil_key,filiale,teile_id,auftrag,artikel_nr,artikel,angenommen_am,abgeholt,abgeholt_am,storniert,zentral_am,zentral_station";
 const panel="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm";
@@ -10,7 +11,7 @@ const sync=v=>v?new Intl.DateTimeFormat("de-AT",{dateStyle:"short",timeStyle:"me
 const shift=(day,offset)=>{const d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10)};
 const modes=[["open","Offen · letzte 30 Tage"],["accepted","Angenommen im Zeitraum"],["central","Zentral erfasst im Zeitraum"],["issued","Ausgegeben im Zeitraum"],["old","Offene Altdaten"],["cancelled","Stornierte Annahmen im Zeitraum"]];
 function PartStatus({r}){
-  const [label,color]=r.storniert?["Storniert","bg-slate-100 text-slate-600"]:r.abgeholt?["Ausgegeben laut Kasse","bg-emerald-100 text-emerald-800"]:r.filiale==="823"?["Ausgabe offen","bg-slate-100 text-slate-700"]:r.zentral_am?["Zentralscan vorhanden","bg-blue-100 text-blue-800"]:["Kein Zentralscan belegt","bg-amber-100 text-amber-900"];
+  const [label,color]=r.storniert?["Storniert","bg-slate-100 text-slate-600"]:r.abgeholt?["Ausgegeben laut Kasse","bg-emerald-100 text-emerald-800"]:r.filiale==="823"?["Ausgabe offen","bg-slate-100 text-slate-700"]:r.zentral_am?[centralEvidence(r),"bg-blue-100 text-blue-800"]:[centralEvidence(r),"bg-slate-100 text-slate-700"];
   return <span className={"inline-block rounded-full px-2 py-1 text-xs font-bold "+color}>{label}</span>;
 }
 export function BranchPartTable({rows,description}){
