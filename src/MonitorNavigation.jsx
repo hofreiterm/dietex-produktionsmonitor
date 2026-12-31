@@ -41,10 +41,10 @@ function GroupCard({ group, onSelect }) {
   );
 }
 
-export function MonitorNavigation({ view, onNavigate, onOpenCare, permissions }) {
+export function MonitorNavigation({ view, onNavigate, permissions }) {
   const groups=getVisibleMonitorGroups(permissions);
   const group=groups.find(g=>g.key===getMonitorGroup(view)?.key);
-  const onSelect = (item) => item.external ? onOpenCare() : onNavigate(item.key);
+  const onSelect = (item) => onNavigate(item.key);
   return (
     <>
       <nav aria-label="Hauptbereiche" className="mb-4 flex flex-wrap gap-2">
@@ -73,12 +73,12 @@ export function MonitorNavigation({ view, onNavigate, onOpenCare, permissions })
   );
 }
 
-export function MonitorOverview({ view, onNavigate, onOpenCare, permissions }) {
+export function MonitorOverview({ view, onNavigate, permissions }) {
   const groups=getVisibleMonitorGroups(permissions);
   const group=groups.find(g=>g.key===getMonitorGroup(view)?.key);
   const allGroups = view === OVERVIEW_VIEW;
   if (!allGroups && (!group || view !== group.key)) return null;
-  const onSelect = (item) => item.external ? onOpenCare() : onNavigate(item.key);
+  const onSelect = (item) => onNavigate(item.key);
   return (
     <div className="mx-auto max-w-6xl">
       <h1 className="mb-5 text-2xl font-black text-slate-900">{allGroups ? "Übersicht" : group.label}</h1>
@@ -88,3 +88,4 @@ export function MonitorOverview({ view, onNavigate, onOpenCare, permissions }) {
     </div>
   );
 }
+
