@@ -151,8 +151,8 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
       setEditingCell(null);setSuggestion(result);
       if(result.assigned||result.absenceCount){setDocument(result.document);setDirty(true);
         setTouched(prev=>new Set([...prev].filter(key=>{const [id,day]=key.split("|");const col=result.document.columns.find(c=>c.driver_id===id);const name=drivers.find(d=>d.id===id)?.display_label;return !latest?.some(l=>l.employee_name===name&&l.day===shiftDate(week,Number(day))&&fleetLeaveStatus(col?.days[Number(day)]?.text)===l.status); })));}
-      setMessage({error:false,text:result.scheduled?result.assigned+" Touren vorgeschlagen, "+result.absenceCount+" Abwesenheiten übernommen. Bitte prüfen und speichern.":"Noch keine regelmäßigen Tourentage im Stammdatenblatt hinterlegt. Bitte zuerst die Touren konfigurieren."});
-    }catch{setMessage({error:true,text:"Vorschlag konnte nicht erstellt werden. Bitte Stammdaten und Urlaubsliste prüfen."});}finally{finish();}
+      setMessage({error:false,text:result.scheduled?(result.assigned===0&&result.unassigned.length?"Keine neue sichere Zuordnung möglich. "+result.unassigned.length+" offene Touren – Gründe siehe unten.":result.assigned+" Touren vorgeschlagen, "+result.absenceCount+" Abwesenheiten übernommen. Bitte prüfen und speichern."):"Noch keine regelmäßigen Tourentage im Stammdatenblatt hinterlegt. Bitte zuerst die Touren konfigurieren."});
+    }catch(err){setMessage({error:true,text:"Vorschlag konnte nicht erstellt werden: "+(err?.message||"Stammdaten und Urlaubsliste prüfen")});}finally{finish();}
   }
   async function copyWeek(){
     if(!canEdit||busyRef.current)return;
@@ -240,3 +240,4 @@ export default function FleetWeekPlanner({client,onDirtyChange,onNavigate}){
     </>}
   </section>;
 }
+
