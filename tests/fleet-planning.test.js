@@ -133,3 +133,11 @@ test("AI keeps authoritative calendar even when local unsaved edits propose remo
  const merged=fleetSuggestionLeaves(leaves,[{employee_name:"Fahrer 1",day:"2027-01-18",status:null},{employee_name:"Fahrer 2",day:"2027-01-18",status:"krank"}]);
  assert.equal(merged.length,2);assert.equal(merged[0].status,"urlaub");assert.equal(merged[1].status,"krank");
 });
+test("AI reserves ambiguous historical shorthand and still proposes a verified free permitted alternative vehicle",()=>{
+ const drivers=[d(1),d(2)], doc=emptyPlan(drivers);
+ doc.columns[0].days[0]={text:"101 (555)",vehicle_id:null,vehicle_label:null};
+ const vs=[v(11),v(12),v(13)].map((x,i)=>({...x,registration_plate:i<2?"TEST-555"+(i===0?"A":"B"):"TEST-777"}));
+ const result=suggest(drivers,[t(101,{weekdays:[0]}),t(102,{weekdays:[0],preferred_vehicle_ids:[id(11),id(13)]})],vs,{document:doc});
+ assert.equal(result.assigned,1);
+ assert.equal(result.document.columns[1].days[0].vehicle_id,id(13));
+});
